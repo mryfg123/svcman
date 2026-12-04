@@ -23,8 +23,12 @@ void cfg_defaults(cfg *c)
     c->log_backups = 5;
     c->sock_perm = 0600;
     snprintf(c->logdir, sizeof c->logdir, PREFIX "/var/log");
-    snprintf(c->program_dir, sizeof c->program_dir, "%s", SV_DEFAULT_PROGDIR);
-    snprintf(c->enable_dir, sizeof c->enable_dir, "%s", SV_DEFAULT_WANTS);
+    snprintf(c->program_dirs[0], sizeof c->program_dirs[0], "%s",
+             SV_DEFAULT_PROGDIR);
+    c->nprogram_dirs = 1;
+    snprintf(c->enable_dirs[0], sizeof c->enable_dirs[0], "%s",
+             SV_DEFAULT_WANTS);
+    c->nenable_dirs = 1;
     c->minfds = 1024;
     c->minprocs = 200;
 }
@@ -248,6 +252,26 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
     return 0;
 }
 
+/* Append a comma separated list of directories to an existing set. */
+static int add_dirs(char dirs[][SV_PATHMAX], int *n, const char *spec)
+{
+    char buf[SV_PATHMAX];
+    char *p, *save = NULL;
+
+    if (copy_trim(buf, sizeof buf, spec) != 0)
+        return -1;
+    for (p = strtok_r(buf, ",", &save); p; p = strtok_r(NULL, ",", &save)) {
+        char *t = trim(p);
+        if (!*t)
+            continue;
+        if (*n >= SV_MAX_DIRS)
+            return -1;
+        snprintf(dirs[*n], SV_PATHMAX, "%s", t);
+        (*n)++;
+    }
+    return 0;
+}
+
 static int read_global(cfg *c, ini_doc *d, char *err, size_t errlen)
 {
     const char *v;
@@ -271,10 +295,16 @@ static int read_global(cfg *c, ini_doc *d, char *err, size_t errlen)
         copy_trim(c->pidfile, sizeof c->pidfile, v);
     if ((v = ini_get(d, "svcman", "logfile")))
         copy_trim(c->logfile, sizeof c->logfile, v);
-    if ((v = ini_get(d, "svcman", "program_dir")))
-        copy_trim(c->program_dir, sizeof c->program_dir, v);
-    if ((v = ini_get(d, "svcman", "enable_dir")))
-        copy_trim(c->enable_dir, sizeof c->enable_dir, v);
+    if ((v = ini_get(d, "svcman", "program_dir")) &&
+        add_dirs(c->program_dirs, &c->nprogram_dirs, v) != 0) {
+        snprintf(err, errlen, "too many program_dir entries (max %d)", SV_MAX_DIRS);
+        return -1;
+    }
+    if ((v = ini_get(d, "svcman", "enable_dir")) &&
+        add_dirs(c->enable_dirs, &c->nenable_dirs, v) != 0) {
+        snprintf(err, errlen, "too many enable_dir entries (max %d)", SV_MAX_DIRS);
+        return -1;
+    }
     if ((v = ini_get(d, "svcman", "logdir")))
         copy_trim(c->logdir, sizeof c->logdir, v);
     if ((v = ini_get(d, "svcman", "logfile_maxbytes"))) {
@@ -337,14 +367,15 @@ static int read_inline(cfg *c, ini_doc *d, const char *source, int is_static,
     return 0;
 }
 
-static int load_program_dir(cfg *c, char *err, size_t errlen)
+static int load_one_program_dir(cfg *c, const char *dir,
+                                char *err, size_t errlen)
 {
     char pattern[SV_PATHMAX];
     glob_t g;
     size_t i;
     int rc, ret = 0;
 
-    if (path_join(pattern, sizeof pattern, c->program_dir, "*.ini") != 0) {
+    if (path_join(pattern, sizeof pattern, dir, "*.ini") != 0) {
         snprintf(err, errlen, "program_dir path too long");
         return -1;
     }
@@ -356,7 +387,7 @@ static int load_program_dir(cfg *c, char *err, size_t errlen)
     }
     if (rc != 0) {
         globfree(&g);
-        snprintf(err, errlen, "%s: cannot list program directory", c->program_dir);
+        snprintf(err, errlen, "%s: cannot list program directory", dir);
         return -1;
     }
     for (i = 0; i < g.gl_pathc && ret == 0; i++) {
@@ -377,6 +408,16 @@ static int load_program_dir(cfg *c, char *err, size_t errlen)
     return ret;
 }
 
+static int load_program_dir(cfg *c, char *err, size_t errlen)
+{
+    int i;
+
+    for (i = 0; i < c->nprogram_dirs; i++)
+        if (load_one_program_dir(c, c->program_dirs[i], err, errlen) != 0)
+            return -1;
+    return 0;
+}
+
 static void mark_enabled(cfg *c)
 {
     int i;
@@ -385,15 +426,19 @@ static void mark_enabled(cfg *c)
 
     for (i = 0; i < c->nprogs; i++) {
         program *p = &c->progs[i];
+        int d;
         if (p->is_static) {
             p->enabled = 1;
             continue;
         }
-        if (path_join(link, sizeof link, c->enable_dir, p->name) != 0)
-            continue;
-        strncat(link, ".ini", sizeof link - strlen(link) - 1);
-        p->enabled = (lstat(link, &st) == 0 &&
-                      (S_ISLNK(st.st_mode) || S_ISREG(st.st_mode)));
+        p->enabled = 0;
+        for (d = 0; d < c->nenable_dirs && !p->enabled; d++) {
+            if (path_join(link, sizeof link, c->enable_dirs[d], p->name) != 0)
+                continue;
+            snprintf(link + strlen(link), sizeof link - strlen(link), ".ini");
+            p->enabled = (lstat(link, &st) == 0 &&
+                          (S_ISLNK(st.st_mode) || S_ISREG(st.st_mode)));
+        }
     }
 }
 

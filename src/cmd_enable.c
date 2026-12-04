@@ -7,14 +7,30 @@
  * (Android read-only partitions, SELinux, non-root, FAT storage).
  */
 
-static int link_dst(cfg *c, const char *name, char *dst, size_t n)
+static int link_dst_at(const char *dir, const char *name, char *dst, size_t n)
 {
-    if (path_join(dst, n, c->enable_dir, name) != 0)
+    if (path_join(dst, n, dir, name) != 0)
         return -1;
     if (strlen(dst) + 4 >= n)
         return -1;
     strcat(dst, ".ini");
     return 0;
+}
+
+/*
+ * Links are created in the first enable directory that actually exists, so a
+ * config that points somewhere else still works when the compiled default
+ * directory was never installed.
+ */
+static const char *pick_enable_dir(cfg *c)
+{
+    struct stat st;
+    int d;
+
+    for (d = 0; d < c->nenable_dirs; d++)
+        if (stat(c->enable_dirs[d], &st) == 0 && S_ISDIR(st.st_mode))
+            return c->enable_dirs[d];
+    return NULL;
 }
 
 static int fail_path(char *err, size_t errlen, const char *what,
@@ -28,27 +44,28 @@ static int make_link(cfg *c, program *p, char *err, size_t errlen)
 {
     char dst[SV_PATHMAX], tmp[SV_PATHMAX + 128], rel[SV_NAME_MAX + 8];
     struct stat st;
+    const char *dir;
     int e;
 
-    if (link_dst(c, p->name, dst, sizeof dst) != 0) {
+    dir = pick_enable_dir(c);
+    if (!dir) {
+        snprintf(err, errlen, "%s: no such enable directory (tried %s)",
+                 errno_hint(ENOENT), c->enable_dirs[0]);
+        return -errno_exitcode(ENOENT);
+    }
+    if (link_dst_at(dir, p->name, dst, sizeof dst) != 0) {
         snprintf(err, errlen, "%s: enable path too long", p->name);
         return -SV_EX_CONFIG;
     }
     if (lstat(dst, &st) == 0)
         return 0;                       /* already enabled */
-    if (stat(c->enable_dir, &st) != 0) {
-        snprintf(err, errlen, "%s: no such enable directory: %s",
-                 errno_hint(errno), c->enable_dir);
-        return -errno_exitcode(errno);
-    }
 
     snprintf(rel, sizeof rel, "../%s.ini", p->name);
-    if (strlen(c->enable_dir) + strlen(p->name) + 32 >= sizeof tmp) {
+    if (strlen(dir) + strlen(p->name) + 32 >= sizeof tmp) {
         snprintf(err, errlen, "%s: enable path too long", p->name);
         return -SV_EX_CONFIG;
     }
-    snprintf(tmp, sizeof tmp, "%s/.%s.ini.tmp.%d", c->enable_dir, p->name,
-             (int)getpid());
+    snprintf(tmp, sizeof tmp, "%s/.%s.ini.tmp.%d", dir, p->name, (int)getpid());
     unlink(tmp);
 
     if (symlink(rel, tmp) != 0)
@@ -104,11 +121,14 @@ int cmd_enable(cfg *c, const char *name, char *out, size_t outlen,
             int k;
             /* roll back everything we created in this run */
             for (k = ncreated - 1; k >= 0; k--) {
-                char dst[SV_PATHMAX];
-                if (link_dst(c, created[k]->name, dst, sizeof dst) == 0) {
-                    unlink(dst);
-                    created[k]->enabled = 0;
+                int d;
+                for (d = 0; d < c->nenable_dirs; d++) {
+                    char dst[SV_PATHMAX];
+                    if (link_dst_at(c->enable_dirs[d], created[k]->name,
+                                    dst, sizeof dst) == 0)
+                        unlink(dst);
                 }
+                created[k]->enabled = 0;
             }
             snprintf(err + strlen(err), errlen - strlen(err),
                      "; rolled back %d link(s)", ncreated);
@@ -152,6 +172,7 @@ int cmd_disable(cfg *c, const char *name, char *out, size_t outlen,
     program *p = cfg_find(c, name);
     char dst[SV_PATHMAX];
     struct stat st;
+    int d, removed = 0;
 
     if (!p) {
         snprintf(err, errlen, "unknown program: %s", name);
@@ -160,27 +181,28 @@ int cmd_disable(cfg *c, const char *name, char *out, size_t outlen,
     if (p->is_static) {
         snprintf(err, errlen,
                  "cannot disable inline program '%s'; move it to %s/%s.ini",
-                 name, c->program_dir, name);
+                 name, c->program_dirs[0], name);
         return SV_EX_CONFIG;
     }
-    if (link_dst(c, name, dst, sizeof dst) != 0) {
-        snprintf(err, errlen, "%s: enable path too long", name);
-        return SV_EX_CONFIG;
-    }
-    if (lstat(dst, &st) != 0) {
-        if (errno == ENOENT) {
-            snprintf(out, outlen, "%s: already disabled\n", name);
-            p->enabled = 0;
-            return SV_EX_OK;
+    for (d = 0; d < c->nenable_dirs; d++) {
+        if (link_dst_at(c->enable_dirs[d], name, dst, sizeof dst) != 0)
+            continue;
+        if (lstat(dst, &st) != 0) {
+            if (errno == ENOENT)
+                continue;
+            return -fail_path(err, errlen, "lstat", dst, errno);
         }
-        return -fail_path(err, errlen, "lstat", dst, errno);
-    }
-    if (unlink(dst) != 0) {
-        int e = errno;
-        snprintf(err, errlen, "%s: unlink: %s", errno_hint(e), dst);
-        return errno_exitcode(e);
+        if (unlink(dst) != 0) {
+            int e = errno;
+            snprintf(err, errlen, "%s: unlink: %s", errno_hint(e), dst);
+            return errno_exitcode(e);
+        }
+        removed++;
     }
     p->enabled = 0;
-    snprintf(out, outlen, "%s: disabled\n", name);
+    if (removed == 0)
+        snprintf(out, outlen, "%s: already disabled\n", name);
+    else
+        snprintf(out, outlen, "%s: disabled\n", name);
     return SV_EX_OK;
 }

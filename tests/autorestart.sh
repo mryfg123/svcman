@@ -8,21 +8,21 @@ CTL=${2:?usage: autorestart.sh <svcman> <svcmanctl>}
 root=$(mktemp -d)
 trap 'kill "$dpid" 2>/dev/null || true; rm -rf "$root"' EXIT INT TERM
 
-mkdir -p "$root/etc/svcman.d/wants" "$root/var/run" "$root/var/log"
+mkdir -p "$root/etc/svcman/services" "$root/etc/svcman/enable-services" "$root/var/run" "$root/var/log"
 cat > "$root/etc/svcman.conf" <<EOF
 [svcman]
 sockfile=unix://$root/var/run/svcman.sock
 pidfile=$root/var/run/svcman.pid
 logfile=$root/var/log/svcman.log
 logdir=$root/var/log
-program_dir=$root/etc/svcman.d
-enable_dir=$root/etc/svcman.d/wants
+program_dir=$root/etc/svcman/services
+enable_dir=$root/etc/svcman/enable-services
 EOF
 
 printf '[program:flaky]\ncommand=/bin/sh -c "sleep 2; exit 3"\nautorestart=yes\nstopsignal=TERM\nstopwaitsecs=2\n' \
-    > "$root/etc/svcman.d/flaky.ini"
+    > "$root/etc/svcman/services/flaky.ini"
 printf '[program:steady]\ncommand=/bin/sh -c "sleep 2; exit 3"\nautorestart=no\nstopsignal=TERM\nstopwaitsecs=2\n' \
-    > "$root/etc/svcman.d/steady.ini"
+    > "$root/etc/svcman/services/steady.ini"
 
 C="--config $root/etc/svcman.conf"
 fail() { echo "FAIL: $*" >&2; exit 1; }

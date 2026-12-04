@@ -7,18 +7,18 @@ CTL=${2:?usage: smoke.sh <svcman> <svcmanctl>}
 root=$(mktemp -d)
 trap 'kill "$dpid" 2>/dev/null || true; rm -rf "$root"' EXIT INT TERM
 
-mkdir -p "$root/etc/svcman.d/wants" "$root/var/run" "$root/var/log"
+mkdir -p "$root/etc/svcman/services" "$root/etc/svcman/enable-services" "$root/var/run" "$root/var/log"
 cat > "$root/etc/svcman.conf" <<EOF
 [svcman]
 sockfile=unix://$root/var/run/svcman.sock
 pidfile=$root/var/run/svcman.pid
 logfile=$root/var/log/svcman.log
 logdir=$root/var/log
-program_dir=$root/etc/svcman.d
-enable_dir=$root/etc/svcman.d/wants
+program_dir=$root/etc/svcman/services
+enable_dir=$root/etc/svcman/enable-services
 EOF
-printf '[program:db]\ncommand=/bin/sleep 120\nstopsignal=INT\nstopwaitsecs=3\n' > "$root/etc/svcman.d/db.ini"
-printf '[program:web]\ncommand=/bin/sleep 120\ndepends_on=db\nstopsignal=TERM\nstopwaitsecs=3\n' > "$root/etc/svcman.d/web.ini"
+printf '[program:db]\ncommand=/bin/sleep 120\nstopsignal=INT\nstopwaitsecs=3\n' > "$root/etc/svcman/services/db.ini"
+printf '[program:web]\ncommand=/bin/sleep 120\ndepends_on=db\nstopsignal=TERM\nstopwaitsecs=3\n' > "$root/etc/svcman/services/web.ini"
 
 C="--config $root/etc/svcman.conf"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -28,8 +28,8 @@ dpid=$!
 sleep 2.5
 
 "$CTL" $C enable web | grep -q web || fail "enable web"
-[ -L "$root/etc/svcman.d/wants/web.ini" ] || fail "web link missing"
-[ -L "$root/etc/svcman.d/wants/db.ini" ] || fail "recursive db link missing"
+[ -L "$root/etc/svcman/enable-services/web.ini" ] || fail "web link missing"
+[ -L "$root/etc/svcman/enable-services/db.ini" ] || fail "recursive db link missing"
 
 "$CTL" $C start web >/dev/null
 sleep 2.5
@@ -48,13 +48,13 @@ out=$("$CTL" $C pid nosuch 2>/dev/null || true)
 sleep 2.5
 "$CTL" $C status | grep -q "web .*RUNNING" || fail "web not restarted"
 
-printf '[program:extra]\ncommand=/bin/sleep 60\n' > "$root/etc/svcman.d/extra.ini"
+printf '[program:extra]\ncommand=/bin/sleep 60\n' > "$root/etc/svcman/services/extra.ini"
 "$CTL" $C enable extra >/dev/null
 "$CTL" $C update | grep -q "started extra" || fail "update did not start new program"
 
 printf 'n\n' | "$CTL" $C disable db >/dev/null 2>&1 && fail "disable without y must fail"
 printf 'y\n' | "$CTL" $C disable db >/dev/null 2>&1 || fail "disable with y"
-[ -L "$root/etc/svcman.d/wants/db.ini" ] && fail "db link still present"
+[ -L "$root/etc/svcman/enable-services/db.ini" ] && fail "db link still present"
 
 "$CTL" $C shutdown >/dev/null
 sleep 1

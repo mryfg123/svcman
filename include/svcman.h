@@ -42,17 +42,18 @@
 #endif
 
 /* ---- paths, all derived from PREFIX ---------------------------------- */
-#define SV_CONF_PATH      PREFIX "/etc/svcman.conf"
+#define SV_CONF_PATH      PREFIX "/etc/svcman/svcman.conf"
 #define SV_DEFAULT_SOCK   PREFIX "/var/run/svcman.sock"
 #define SV_DEFAULT_PID    PREFIX "/var/run/svcman.pid"
 #define SV_DEFAULT_LOG    PREFIX "/var/log/svcman.log"
-#define SV_DEFAULT_PROGDIR PREFIX "/etc/svcman.d"
-#define SV_DEFAULT_WANTS  PREFIX "/etc/svcman.d/wants"
+#define SV_DEFAULT_PROGDIR PREFIX "/etc/svcman/services"
+#define SV_DEFAULT_WANTS  PREFIX "/etc/svcman/enable-services"
 
 #define SV_PATHMAX 4096
 #define SV_NAME_MAX 64
 #define SV_MAX_PROGS 128
 #define SV_MAX_DEPS 16
+#define SV_MAX_DIRS 8
 #define SV_MAX_ARGS 64
 #define SV_MAX_ENV 32
 
@@ -140,8 +141,10 @@ typedef struct cfg {
     char logfile[SV_PATHMAX];
     long log_maxbytes;
     int  log_backups;
-    char program_dir[SV_PATHMAX];
-    char enable_dir[SV_PATHMAX];
+    char program_dirs[SV_MAX_DIRS][SV_PATHMAX];   /* first entry is the default */
+    int  nprogram_dirs;
+    char enable_dirs[SV_MAX_DIRS][SV_PATHMAX];
+    int  nenable_dirs;
     char logdir[SV_PATHMAX];
     long minfds;
     long minprocs;
@@ -167,6 +170,32 @@ int   path_join(char *dst, size_t n, const char *a, const char *b);
 const char *errno_hint(int e);
 int   errno_exitcode(int e);
 long  now_sec(void);
+
+/* ---- json.c ---------------------------------------------------------- */
+#define JW_MAX_DEPTH 24
+typedef struct jsonw {
+    char  *buf;
+    size_t len;
+    size_t cap;
+    int    depth;
+    int    first[JW_MAX_DEPTH];
+    int    pending_key;
+    int    failed;
+} jsonw;
+
+void jw_init(jsonw *w);
+void jw_free(jsonw *w);
+int  jw_ok(const jsonw *w);
+const char *jw_cstr(const jsonw *w);
+void jw_obj(jsonw *w);
+void jw_obj_end(jsonw *w);
+void jw_arr(jsonw *w);
+void jw_arr_end(jsonw *w);
+void jw_key(jsonw *w, const char *k);
+void jw_str(jsonw *w, const char *s);
+void jw_int(jsonw *w, long v);
+void jw_bool(jsonw *w, int v);
+void jw_null(jsonw *w);
 
 /* ---- sockaddr.c ------------------------------------------------------ */
 /* chmod/chgrp the socket file; returns -1 with err set, never fatal. */

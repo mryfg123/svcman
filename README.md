@@ -69,16 +69,20 @@ svcman: eventcore=libevent, ini=inih (bundled), prefix=/opt/svcman
 ```
 $PREFIX/bin/svcman
 $PREFIX/bin/svcmanctl
-$PREFIX/etc/svcman.conf
-$PREFIX/etc/svcman.d/<name>.ini          # 服务片段
-$PREFIX/etc/svcman.d/wants/<name>.ini    # 自启动链接（-> ../<name>.ini）
+$PREFIX/etc/svcman/svcman.conf
+$PREFIX/etc/svcman/services/<name>.ini        # 服务片段（默认目录）
+$PREFIX/etc/svcman/enable-services/<name>.ini # 自启动链接（-> ../services/<name>.ini）
 $PREFIX/var/run/svcman.sock
 $PREFIX/var/run/svcman.pid
 $PREFIX/var/log/svcman.log
 $PREFIX/var/log/<name>.log
 ```
 
-`var/run`、`var/log`、`svcman.d/wants` 需要事先创建（或运行 `scripts/install-demo.sh <prefix>` 生成演示环境）。
+`make install` / `cmake --install` 会创建 `etc/svcman/{services,enable-services}`；
+`var/run` 与 `var/log` 仍需事先创建（或运行 `scripts/install-demo.sh <prefix>` 生成演示环境）。
+
+所有默认路径都由构建期的 `PREFIX` 派生（`-DCMAKE_INSTALL_PREFIX=...` 或
+`./configure --prefix=...`），源码里没有写死的安装路径，只有 `/dev/null` 这类系统设备除外。
 
 ## 配置
 
@@ -94,11 +98,22 @@ logfile=/opt/svcman/var/log/svcman.log
 logdir=/opt/svcman/var/log
 logfile_maxbytes=10MB
 logfile_backups=5
-program_dir=/opt/svcman/etc/svcman.d
-enable_dir=/opt/svcman/etc/svcman.d/wants
+program_dir=/opt/svcman/etc/svcman/services
+enable_dir=/opt/svcman/etc/svcman/enable-services
 minfds=1024
 minprocs=200
 ```
+
+`program_dir` 与 `enable_dir` 都接受逗号分隔的多个目录，编译期默认的目录永远排在
+第一位，写的值只是往后追加，例如：
+
+```ini
+program_dir=/usr/local/etc/svcman/services,/opt/acme/etc/svcman/services
+enable_dir=/usr/local/etc/svcman/enable-services,/opt/acme/etc/svcman/enable-services
+```
+
+这样系统级与业务级的服务可以分开存放，`enable` 会在第一个实际存在的目录里建链接，
+`is-enabled` 只要任一目录有链接就算启用。默认目录不存在时不会被当成错误，直接跳过。
 
 服务片段：
 
@@ -139,6 +154,7 @@ svcmanctl enable web             # 递归启用依赖，建 wants 链接
 svcmanctl disable db             # 有反向依赖时要求输入 y
 svcmanctl is-enabled db          # enabled / disabled
 svcmanctl ping | shutdown
+svcmanctl --json status          # 结构化输出，见下节
 ```
 
 脚本里取 pid：
@@ -147,6 +163,55 @@ svcmanctl ping | shutdown
 pid=$(svcmanctl pid web) || exit 1
 kill -HUP "$pid"
 ```
+
+## JSON 输出
+
+任一命令加 `--json`，全部输出都变成 JSON，包括错误。成功写 stdout，失败写
+stderr，两边的文档结构一致，退出码语义不变。
+
+```sh
+svcmanctl --json status          # 全量
+svcmanctl --json status web      # 单服务
+svcmanctl --json pid             # {"ok":true,"command":"pid","pid":1234}
+svcmanctl --json status | jq '.programs[] | select(.state!="RUNNING") | .name'
+```
+
+`status` 的载荷：
+
+```json
+{
+  "ok": true,
+  "daemon": {"version":"0.1.0","pid":1234,"socket":"unix:///...","programs":4},
+  "programs": [
+    {
+      "name": "web", "state": "RUNNING", "enabled": true,
+      "pid": 4321, "uptime_seconds": 63,
+      "depends_on": ["db", "cache"],
+      "startsecs": 1, "startretries": 3, "start_failures": 0,
+      "stopsignal": "TERM", "stopwaitsecs": 10, "autorestart": true,
+      "command": "/usr/bin/web", "logfile": "/var/log/web.log",
+      "error": null
+    }
+  ]
+}
+```
+
+`status <name>` 时顶层是 `{"ok":true,"program":{...}}`，没有 `daemon` 与数组。
+
+其他命令统一是 `{"ok":true,"command":"start","program":"web","messages":["started db (pid 1)",...]}`。
+`is-enabled` 返回 `{"ok":true,"program":"db","enabled":true}`，disabled 时仍是
+`"ok":true` 但退出码为 1，便于脚本同时读状态和退出码。
+
+错误统一为：
+
+```json
+{"ok": false, "command": "pid",
+ "error": {"code": 2, "message": "unknown program: nosuch"}}
+```
+
+`disable` 缺 `-y` 且存在反向依赖时，返回 `code=5` 并附带 `required_by` 数组，
+不再读取 stdin，方便非交互调用。JSON 模式下 `pid <name>` 仍只输出一段 JSON，
+不会破坏 `$(...)` 之外的用法；需要纯整数请不加 `--json`。
 
 ## 退出码
 

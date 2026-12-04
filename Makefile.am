@@ -17,7 +17,8 @@ COMMON_SRC = \
 	src/graph.c \
 	src/proc.c \
 	src/log.c \
-	src/cmd_enable.c
+	src/cmd_enable.c \
+	src/json.c
 
 if INIH_BUNDLED
 INI_SRC = src/ini_inih.c third_party/inih/ini.c
@@ -41,7 +42,7 @@ svcman_LDADD = $(LIBEVENT_LIBS) $(INIH_LIBS)
 svcmanctl_SOURCES = $(COMMON_SRC) $(INI_SRC) src/ctl_main.c
 svcmanctl_LDADD = $(INIH_LIBS)
 
-confdir = $(prefix)/etc
+confdir = $(prefix)/etc/svcman
 conf_DATA = etc/svcman.conf
 
 exampledir = $(prefix)/share/svcman/examples
@@ -49,6 +50,14 @@ example_DATA = \
 	examples/db.ini \
 	examples/cache.ini \
 	examples/web.ini
+
+install-data-hook:
+	$(MKDIR_P) $(DESTDIR)$(prefix)/etc/svcman/services
+	$(MKDIR_P) $(DESTDIR)$(prefix)/etc/svcman/enable-services
+
+uninstall-hook:
+	-rmdir $(DESTDIR)$(prefix)/etc/svcman/services 2>/dev/null || true
+	-rmdir $(DESTDIR)$(prefix)/etc/svcman/enable-services 2>/dev/null || true
 
 EXTRA_DIST = \
 	README.md \

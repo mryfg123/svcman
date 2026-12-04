@@ -9,21 +9,21 @@ CTL=${2:?usage: startretries.sh <svcman> <svcmanctl>}
 root=$(mktemp -d)
 trap 'kill "$dpid" 2>/dev/null || true; rm -rf "$root"' EXIT INT TERM
 
-mkdir -p "$root/etc/svcman.d/wants" "$root/var/run" "$root/var/log"
+mkdir -p "$root/etc/svcman/services" "$root/etc/svcman/enable-services" "$root/var/run" "$root/var/log"
 cat > "$root/etc/svcman.conf" <<EOF
 [svcman]
 sockfile=unix://$root/var/run/svcman.sock
 pidfile=$root/var/run/svcman.pid
 logfile=$root/var/log/svcman.log
 logdir=$root/var/log
-program_dir=$root/etc/svcman.d
-enable_dir=$root/etc/svcman.d/wants
+program_dir=$root/etc/svcman/services
+enable_dir=$root/etc/svcman/enable-services
 EOF
 
 printf '[program:bad]\ncommand=/bin/sh -c "exit 2"\nstartretries=2\nstartsecs=1\nstopsignal=TERM\nstopwaitsecs=2\n' \
-    > "$root/etc/svcman.d/bad.ini"
+    > "$root/etc/svcman/services/bad.ini"
 printf '[program:slow]\ncommand=/bin/sh -c "sleep 1.2; exit 4"\nstartretries=1\nstartsecs=3\nstopsignal=TERM\nstopwaitsecs=2\n' \
-    > "$root/etc/svcman.d/slow.ini"
+    > "$root/etc/svcman/services/slow.ini"
 
 C="--config $root/etc/svcman.conf"
 fail() { echo "FAIL: $*" >&2; exit 1; }

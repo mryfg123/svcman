@@ -84,7 +84,8 @@ set(COMMON_SRC
   src/graph.c
   src/proc.c
   src/log.c
-  src/cmd_enable.c)
+  src/cmd_enable.c
+  src/json.c)
 
 set(SVCMAN_DEFS
   PREFIX="${CMAKE_INSTALL_PREFIX}"
@@ -119,7 +120,11 @@ target_compile_definitions(svcmanctl PRIVATE ${SVCMAN_DEFS})
 target_link_libraries(svcmanctl PRIVATE ${INI_LIBS})
 
 install(TARGETS svcman svcmanctl RUNTIME DESTINATION bin)
-install(FILES etc/svcman.conf DESTINATION etc)
+install(FILES etc/svcman.conf DESTINATION etc/svcman)
+install(CODE "
+  foreach(d services enable-services)
+    file(MAKE_DIRECTORY \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/etc/svcman/\${d}\")
+  endforeach()")
 install(FILES
   examples/db.ini
   examples/cache.ini

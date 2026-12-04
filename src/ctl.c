@@ -128,6 +128,92 @@ static int cmd_status(cfg *c, int argc, char **argv,
     return 0;
 }
 
+static void json_program(jsonw *w, const program *p)
+{
+    int i;
+    long up = 0;
+    int has_up = (p->pid > 0 && p->started_at > 0);
+
+    if (has_up) {
+        up = now_sec() - p->started_at;
+        if (up < 0)
+            up = 0;
+    }
+    jw_obj(w);
+    jw_key(w, "name");    jw_str(w, p->name);
+    jw_key(w, "state");   jw_str(w, state_name(p->state));
+    jw_key(w, "enabled"); jw_bool(w, p->enabled);
+    jw_key(w, "pid");
+    if (p->pid > 0)
+        jw_int(w, (long)p->pid);
+    else
+        jw_null(w);
+    jw_key(w, "uptime_seconds");
+    if (has_up)
+        jw_int(w, up);
+    else
+        jw_null(w);
+    jw_key(w, "depends_on"); jw_arr(w);
+    for (i = 0; i < p->ndeps; i++)
+        jw_str(w, p->deps[i]);
+    jw_arr_end(w);
+    jw_key(w, "startsecs");       jw_int(w, p->startsecs);
+    jw_key(w, "startretries");    jw_int(w, p->startretries);
+    jw_key(w, "start_failures");  jw_int(w, p->start_failures);
+    jw_key(w, "stopsignal");      jw_str(w, signal_name(p->stopsignal));
+    jw_key(w, "stopwaitsecs");    jw_int(w, p->stopwaitsecs);
+    jw_key(w, "autorestart");     jw_bool(w, p->autorestart);
+    jw_key(w, "command");         jw_str(w, p->command);
+    jw_key(w, "logfile");         jw_str(w, p->logfile);
+    jw_key(w, "error");
+    if (p->err[0])
+        jw_str(w, p->err);
+    else
+        jw_null(w);
+    jw_obj_end(w);
+}
+
+static int cmd_status_json(cfg *c, int argc, char **argv,
+                           char *resp, size_t cap)
+{
+    jsonw w;
+    int i;
+
+    jw_init(&w);
+    jw_obj(&w);
+    jw_key(&w, "ok"); jw_bool(&w, 1);
+
+    if (argc == 2) {
+        program *p = lookup(c, argv[1], resp, cap);
+        if (!p) {
+            jw_free(&w);
+            return -1;
+        }
+        jw_key(&w, "program");
+        json_program(&w, p);
+    } else {
+        jw_key(&w, "daemon"); jw_obj(&w);
+        jw_key(&w, "version");  jw_str(&w, SVCMAN_VERSION);
+        jw_key(&w, "pid");      jw_int(&w, (long)getpid());
+        jw_key(&w, "socket");   jw_str(&w, c->sockfile);
+        jw_key(&w, "programs"); jw_int(&w, c->nprogs);
+        jw_obj_end(&w);
+        jw_key(&w, "programs"); jw_arr(&w);
+        for (i = 0; i < c->nprogs; i++)
+            json_program(&w, &c->progs[i]);
+        jw_arr_end(&w);
+    }
+    jw_obj_end(&w);
+
+    if (!jw_ok(&w)) {
+        jw_free(&w);
+        return (int)err_resp(resp, cap, SV_EX_CONFIG, "json encode failed");
+    }
+    snprintf(resp, cap, "OK\n%s\n", jw_cstr(&w));
+    jw_free(&w);
+    return 0;
+}
+
 static int cmd_start(cfg *c, const char *name, char *resp, size_t cap)
 {
     program *p = lookup(c, name, resp, cap);
@@ -393,6 +479,8 @@ int ctl_dispatch(cfg *c, const char *line, char *resp, size_t resplen)
 
     if (strcmp(argv[0], "status") == 0)
         return cmd_status(c, argc, argv, resp, resplen);
+    if (strcmp(argv[0], "status-json") == 0)
+        return cmd_status_json(c, argc, argv, resp, resplen);
     if (strcmp(argv[0], "start") == 0) {
         if (argc != 2)
             return (int)err_resp(resp, resplen, SV_EX_USAGE, "usage: start <name>");

@@ -31,12 +31,67 @@ static int valid_pid_string(const char *s, int *out)
     return 0;
 }
 
+/* ---- json helpers ---------------------------------------------------- */
+
+static void jerr(int code, const char *cmd, const char *msg)
+{
+    jsonw w;
+
+    jw_init(&w);
+    jw_obj(&w);
+    jw_key(&w, "ok");      jw_bool(&w, 0);
+    if (cmd && *cmd) {
+        jw_key(&w, "command"); jw_str(&w, cmd);
+    }
+    jw_key(&w, "error");   jw_obj(&w);
+    jw_key(&w, "code");    jw_int(&w, (long)code);
+    jw_key(&w, "message"); jw_str(&w, msg);
+    jw_obj_end(&w);
+    jw_obj_end(&w);
+    fprintf(stderr, "%s\n", jw_ok(&w) ? jw_cstr(&w) : "{\"ok\":false}");
+    jw_free(&w);
+}
+
+/* {"ok":true,"command":"start","messages":["started web", ...]} */
+static void jmessages(const char *cmd, const char *name, const char *text)
+{
+    jsonw w;
+    const char *p = text;
+
+    jw_init(&w);
+    jw_obj(&w);
+    jw_key(&w, "ok"); jw_bool(&w, 1);
+    jw_key(&w, "command"); jw_str(&w, cmd);
+    if (name && *name) {
+        jw_key(&w, "program"); jw_str(&w, name);
+    }
+    jw_key(&w, "messages"); jw_arr(&w);
+    while (p && *p) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        if (len > 0) {
+            char *tmp = xmalloc(len + 1);
+            memcpy(tmp, p, len);
+            tmp[len] = '\0';
+            jw_str(&w, trim(tmp));
+            free(tmp);
+        }
+        p = nl ? nl + 1 : NULL;
+    }
+    jw_arr_end(&w);
+    jw_obj_end(&w);
+    printf("%s\n", jw_ok(&w) ? jw_cstr(&w) : "{\"ok\":true}");
+    jw_free(&w);
+}
+
 /*
  * One request per connection. The first response line carries the status:
  *   OK / OK <pid> / ERROR <code> <msg> / NEED_CONFIRM
  * and the remaining lines are payload.
  */
-static int talk(const char *sock_desc, const char *request, int pid_mode)
+static int talk(const char *sock_desc, const char *request,
+                int pid_mode, int json_mode, const char *cmd,
+                const char *name)
 {
     struct sockaddr_un sa;
     size_t salen;
@@ -48,21 +103,37 @@ static int talk(const char *sock_desc, const char *request, int pid_mode)
     char *first, *rest, *nl;
 
     if (sock_parse(sock_desc, &sa, &salen, &is_abstract, err, sizeof err) != 0) {
-        fprintf(stderr, "svcmanctl: %s\n", err);
+        if (json_mode)
+            jerr(SV_EX_CONFIG, cmd, err);
+        else
+            fprintf(stderr, "svcmanctl: %s\n", err);
         return SV_EX_CONFIG;
     }
     fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
-        fprintf(stderr, "svcmanctl: socket: %s\n", strerror(errno));
+        if (json_mode)
+            jerr(SV_EX_USAGE, cmd, strerror(errno));
+        else
+            fprintf(stderr, "svcmanctl: socket: %s\n", strerror(errno));
         return SV_EX_USAGE;
     }
     if (connect(fd, (struct sockaddr *)&sa, salen) != 0) {
-        fprintf(stderr, "daemon not running (socket: %s)\n", sock_desc);
+        if (json_mode) {
+            char msg[512];
+            snprintf(msg, sizeof msg, "daemon not running (socket: %s)",
+                     sock_desc);
+            jerr(SV_EX_NO_DAEMON, cmd, msg);
+        } else {
+            fprintf(stderr, "daemon not running (socket: %s)\n", sock_desc);
+        }
         close(fd);
         return SV_EX_NO_DAEMON;
     }
     if (write_all(fd, request, strlen(request)) != 0) {
-        fprintf(stderr, "svcmanctl: write: %s\n", strerror(errno));
+        if (json_mode)
+            jerr(SV_EX_USAGE, cmd, strerror(errno));
+        else
+            fprintf(stderr, "svcmanctl: write: %s\n", strerror(errno));
         close(fd);
         return SV_EX_USAGE;
     }
@@ -82,7 +153,10 @@ static int talk(const char *sock_desc, const char *request, int pid_mode)
     close(fd);
     resp[used] = '\0';
     if (used == 0) {
-        fprintf(stderr, "bad response: empty\n");
+        if (json_mode)
+            jerr(SV_EX_CONFIG, cmd, "bad response: empty");
+        else
+            fprintf(stderr, "bad response: empty\n");
         free(resp);
         return SV_EX_CONFIG;
     }
@@ -104,11 +178,39 @@ static int talk(const char *sock_desc, const char *request, int pid_mode)
             while (*p == ' ')
                 p++;
             if (valid_pid_string(p, &pid) != 0) {
-                fprintf(stderr, "bad response: %s\n", first);
+                if (json_mode)
+                    jerr(SV_EX_CONFIG, cmd, "bad response");
+                else
+                    fprintf(stderr, "bad response: %s\n", first);
                 free(resp);
                 return SV_EX_CONFIG;
             }
-            printf("%d\n", pid);
+            if (json_mode) {
+                jsonw w;
+                jw_init(&w);
+                jw_obj(&w);
+                jw_key(&w, "ok"); jw_bool(&w, 1);
+                jw_key(&w, "command"); jw_str(&w, "pid");
+                if (name && *name) {
+                    jw_key(&w, "program"); jw_str(&w, name);
+                }
+                jw_key(&w, "pid"); jw_int(&w, (long)pid);
+                jw_obj_end(&w);
+                printf("%s\n", jw_ok(&w) ? jw_cstr(&w) : "{\"ok\":true}");
+                jw_free(&w);
+            } else {
+                printf("%d\n", pid);
+            }
+        } else if (json_mode && strcmp(cmd, "status") == 0) {
+            /* the server already produced the JSON document */
+            if (rest[0] == '{') {
+                fputs(rest, stdout);
+                if (rest[0] && rest[strlen(rest) - 1] != '\n')
+                    putchar('\n');
+            } else
+                jerr(SV_EX_CONFIG, cmd, "malformed json from daemon");
+        } else if (json_mode) {
+            jmessages(cmd, name, rest);
         } else {
             fputs(rest, stdout);
         }
@@ -118,17 +220,28 @@ static int talk(const char *sock_desc, const char *request, int pid_mode)
     if (strncmp(first, "ERROR ", 6) == 0) {
         int code = atoi(first + 6);
         char *msg = strchr(first + 6, ' ');
-        fprintf(stderr, "%s\n", msg ? trim(msg + 1) : first + 6);
-        fputs(rest, stderr);
+        const char *m = msg ? trim(msg + 1) : first + 6;
+        if (json_mode)
+            jerr(code > 0 ? code : SV_EX_CONFIG, cmd, m);
+        else
+            fprintf(stderr, "%s\n", m);
+        if (!json_mode)
+            fputs(rest, stderr);
         free(resp);
         return code > 0 ? code : SV_EX_CONFIG;
     }
     if (strcmp(first, "NEED_CONFIRM") == 0) {
-        fputs(rest, stderr);
+        if (json_mode)
+            jerr(SV_EX_CANCEL, cmd, "confirmation required, pass -y");
+        else
+            fputs(rest, stderr);
         free(resp);
         return SV_EX_CANCEL;
     }
-    fprintf(stderr, "bad response: %s\n", first);
+    if (json_mode)
+        jerr(SV_EX_CONFIG, cmd, "bad response from daemon");
+    else
+        fprintf(stderr, "bad response: %s\n", first);
     free(resp);
     return SV_EX_CONFIG;
 }
@@ -169,10 +282,45 @@ static int ask_yes(void)
     return *t == 'y' || *t == 'Y';
 }
 
+/* disable needs a confirmation when other enabled services depend on it */
+static void jconfirm_needed(const char *name, const char *warn)
+{
+    jsonw w;
+    const char *p = warn;
+
+    jw_init(&w);
+    jw_obj(&w);
+    jw_key(&w, "ok"); jw_bool(&w, 0);
+    jw_key(&w, "command"); jw_str(&w, "disable");
+    jw_key(&w, "program"); jw_str(&w, name);
+    jw_key(&w, "error"); jw_obj(&w);
+    jw_key(&w, "code"); jw_int(&w, SV_EX_CANCEL);
+    jw_key(&w, "message"); jw_str(&w, "confirmation required, pass -y");
+    jw_obj_end(&w);
+    jw_key(&w, "required_by"); jw_arr(&w);
+    while (p && *p) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        if (len > 0) {
+            char *tmp = xmalloc(len + 1);
+            memcpy(tmp, p, len);
+            tmp[len] = '\0';
+            jw_str(&w, trim(tmp));
+            free(tmp);
+        }
+        p = nl ? nl + 1 : NULL;
+    }
+    jw_arr_end(&w);
+    jw_obj_end(&w);
+    fprintf(stderr, "%s\n", jw_ok(&w) ? jw_cstr(&w) : "{\"ok\":false}");
+    jw_free(&w);
+}
+
 static void usage(void)
 {
     fprintf(stderr,
-        "usage: svcmanctl [--config FILE] [--socket DESC] [-y] <command> [args]\n"
+        "usage: svcmanctl [--config FILE] [--socket DESC] [-y] [--json] "
+        "<command> [args]\n"
         "commands:\n"
         "  status [name]   start <name>   stop <name>   restart <name>\n"
         "  pid [name]      reread         update         reload\n"
@@ -185,8 +333,12 @@ int main(int argc, char **argv)
     const char *sock_opt = NULL;
     const char *sock_desc = NULL;
     const char *cmd = NULL;
-    int cmd_index = 0;
+    const char *name = NULL;
+    char *args[8];
+    int nargs = 0;
+    int json_mode = 0;
     int assume_yes = 0;
+    int in_args = 0;
     int i, rc;
     char err[256];
     cfg *c = NULL;
@@ -203,6 +355,8 @@ int main(int argc, char **argv)
             sock_opt = argv[i] + 9;
         else if (strcmp(argv[i], "-y") == 0 || strcmp(argv[i], "--yes") == 0)
             assume_yes = 1;
+        else if (strcmp(argv[i], "--json") == 0)
+            json_mode = 1;
         else if (strcmp(argv[i], "--non-root") == 0)
             ;
         else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -210,11 +364,14 @@ int main(int argc, char **argv)
             return 0;
         } else if (!cmd) {
             cmd = argv[i];
-            cmd_index = i;
-        } else {
-            /* remaining non-option words are command arguments */
+            in_args = 1;
+        } else if (in_args && nargs < 8) {
+            args[nargs++] = argv[i];
         }
     }
+    if (nargs > 0)
+        name = args[0];
+
     if (!cmd || strcmp(cmd, "help") == 0) {
         usage();
         return cmd ? 0 : SV_EX_USAGE;
@@ -229,7 +386,10 @@ int main(int argc, char **argv)
         if (rc == 0)
             loaded = 1;
         else if (rc == -1) {
-            fprintf(stderr, "svcmanctl: %s\n", err);
+            if (json_mode)
+                jerr(SV_EX_CONFIG, cmd, err);
+            else
+                fprintf(stderr, "svcmanctl: %s\n", err);
             return SV_EX_CONFIG;
         }
         if (sock_opt)
@@ -246,64 +406,121 @@ int main(int argc, char **argv)
     if (strcmp(cmd, "enable") == 0 || strcmp(cmd, "disable") == 0 ||
         strcmp(cmd, "is-enabled") == 0) {
         char out[2048] = "", err2[512], warn[2048] = "";
-        const char *name = argv[argc - 1];
         char link[SV_PATHMAX];
         struct stat st;
+        int d;
 
+        if (!name) {
+            if (json_mode)
+                jerr(SV_EX_USAGE, cmd, "missing program name");
+            else
+                fprintf(stderr, "svcmanctl: missing program name\n");
+            return SV_EX_USAGE;
+        }
         c = xmalloc(sizeof *c);
         if (cfg_load_full(c, conf, err2, sizeof err2) != 0) {
-            fprintf(stderr, "svcmanctl: %s\n", err2);
+            if (json_mode)
+                jerr(SV_EX_CONFIG, cmd, err2);
+            else
+                fprintf(stderr, "svcmanctl: %s\n", err2);
             return SV_EX_CONFIG;
         }
         if (strcmp(cmd, "is-enabled") == 0) {
             program *p = cfg_find(c, name);
             int on = 0;
             if (!p) {
-                fprintf(stderr, "unknown program: %s\n", name);
+                char msg[256];
+                snprintf(msg, sizeof msg, "unknown program: %s", name);
+                if (json_mode)
+                    jerr(SV_EX_CONFIG, cmd, msg);
+                else
+                    fprintf(stderr, "%s\n", msg);
                 return SV_EX_CONFIG;
             }
             if (p->is_static) {
-                puts("enabled");
-                return SV_EX_OK;
-            }
-            if (path_join(link, sizeof link, c->enable_dir, name) != 0 ||
-                strlen(link) + 4 >= sizeof link) {
-                fprintf(stderr, "svcmanctl: path too long\n");
+                on = 1;
+            } else if (c->nenable_dirs < 1 ||
+                       path_join(link, sizeof link, c->enable_dirs[0], name) != 0 ||
+                       strlen(link) + 4 >= sizeof link) {
+                if (json_mode)
+                    jerr(SV_EX_CONFIG, cmd, "path too long");
+                else
+                    fprintf(stderr, "svcmanctl: path too long\n");
                 return SV_EX_CONFIG;
+            } else {
+                strcat(link, ".ini");
+                for (d = 0; d < c->nenable_dirs && !on; d++) {
+                    if (path_join(link, sizeof link, c->enable_dirs[d], name) != 0)
+                        continue;
+                    strcat(link, ".ini");
+                    on = (lstat(link, &st) == 0 &&
+                          (S_ISLNK(st.st_mode) || S_ISREG(st.st_mode)));
+                }
             }
-            strcat(link, ".ini");
-            on = (lstat(link, &st) == 0 &&
-                  (S_ISLNK(st.st_mode) || S_ISREG(st.st_mode)));
-            puts(on ? "enabled" : "disabled");
+            if (json_mode) {
+                jsonw w;
+                jw_init(&w);
+                jw_obj(&w);
+                jw_key(&w, "ok"); jw_bool(&w, 1);
+                jw_key(&w, "command"); jw_str(&w, "is-enabled");
+                jw_key(&w, "program"); jw_str(&w, name);
+                jw_key(&w, "enabled"); jw_bool(&w, on);
+                jw_obj_end(&w);
+                printf("%s\n", jw_ok(&w) ? jw_cstr(&w) : "{\"ok\":true}");
+                jw_free(&w);
+            } else {
+                puts(on ? "enabled" : "disabled");
+            }
             return on ? SV_EX_OK : 1;
         }
         if (strcmp(cmd, "enable") == 0) {
             rc = cmd_enable(c, name, out, sizeof out, err2, sizeof err2);
             if (rc != 0) {
-                fprintf(stderr, "%s\n", err2);
+                if (json_mode)
+                    jerr(rc, cmd, err2);
+                else
+                    fprintf(stderr, "%s\n", err2);
                 return rc;
             }
-            fputs(out, stdout);
+            if (json_mode)
+                jmessages("enable", name, out);
+            else
+                fputs(out, stdout);
             notify_reload(sock_desc);
             return SV_EX_OK;
         }
         {
             int count = cmd_disable_warn(c, name, warn, sizeof warn);
             if (count > 0) {
-                fprintf(stderr, "warning: %s is required by enabled service(s):\n%s",
-                        name, warn);
-                fprintf(stderr, "these services will not start after disable.\n");
-                if (!assume_yes && !ask_yes()) {
-                    fprintf(stderr, "canceled\n");
-                    return SV_EX_CANCEL;
+                if (json_mode) {
+                    if (!assume_yes) {
+                        jconfirm_needed(name, warn);
+                        return SV_EX_CANCEL;
+                    }
+                } else {
+                    fprintf(stderr,
+                            "warning: %s is required by enabled service(s):\n%s",
+                            name, warn);
+                    fprintf(stderr,
+                            "these services will not start after disable.\n");
+                    if (!assume_yes && !ask_yes()) {
+                        fprintf(stderr, "canceled\n");
+                        return SV_EX_CANCEL;
+                    }
                 }
             }
             rc = cmd_disable(c, name, out, sizeof out, err2, sizeof err2);
             if (rc != SV_EX_OK) {
-                fprintf(stderr, "%s\n", err2);
+                if (json_mode)
+                    jerr(rc, cmd, err2);
+                else
+                    fprintf(stderr, "%s\n", err2);
                 return rc;
             }
-            fputs(out, stdout);
+            if (json_mode)
+                jmessages("disable", name, out);
+            else
+                fputs(out, stdout);
             notify_reload(sock_desc);
             return SV_EX_OK;
         }
@@ -313,17 +530,18 @@ int main(int argc, char **argv)
         char request[1024];
         int pid_mode = (strcmp(cmd, "pid") == 0);
         size_t used = 0;
+        int k;
 
-        used += (size_t)snprintf(request, sizeof request, "%s", cmd);
-        for (i = cmd_index + 1; i < argc; i++) {
-            if (argv[i][0] == '-')
-                continue;
+        used += (size_t)snprintf(request, sizeof request, "%s",
+                                 (json_mode && strcmp(cmd, "status") == 0)
+                                     ? "status-json" : cmd);
+        for (k = 0; k < nargs; k++) {
             if (used >= sizeof request - 1)
                 break;
             used += (size_t)snprintf(request + used, sizeof request - used,
-                                     " %s", argv[i]);
+                                     " %s", args[k]);
         }
         snprintf(request + used, sizeof request - used, "\n");
-        return talk(sock_desc, request, pid_mode);
+        return talk(sock_desc, request, pid_mode, json_mode, cmd, name);
     }
 }

@@ -16,7 +16,7 @@ ctl() { "$CTL" --config "$root/etc/svcman.conf" "$@"; }
 conf() { echo "$root/etc/svcman.conf"; }
 
 dirs() {
-    mkdir -p "$root/etc/svcman.d/wants" "$root/var/run" "$root/var/log"
+    mkdir -p "$root/etc/svcman/services" "$root/etc/svcman/enable-services" "$root/var/run" "$root/var/log"
 }
 
 write_conf() {
@@ -29,8 +29,8 @@ logfile=$root/var/log/svcman.log
 logdir=$root/var/log
 logfile_maxbytes=2MB
 logfile_backups=3
-program_dir=$root/etc/svcman.d
-enable_dir=$root/etc/svcman.d/wants
+program_dir=$root/etc/svcman/services
+enable_dir=$root/etc/svcman/enable-services
 minfds=4096
 minprocs=512
 
@@ -42,7 +42,7 @@ EOF
 }
 
 write_programs() {
-    cat > "$root/etc/svcman.d/db.ini" <<'EOF'
+    cat > "$root/etc/svcman/services/db.ini" <<'EOF'
 [program:db]
 command=/bin/sleep 300
 environment=DB_ENV=1
@@ -52,7 +52,7 @@ logfile_maxbytes=1MB
 logfile_backups=3
 EOF
 
-    cat > "$root/etc/svcman.d/cache.ini" <<'EOF'
+    cat > "$root/etc/svcman/services/cache.ini" <<'EOF'
 [program:cache]
 command=/bin/sleep 300
 environment=CACHE_MODE=redis
@@ -60,7 +60,7 @@ stopsignal=TERM
 stopwaitsecs=1
 EOF
 
-    cat > "$root/etc/svcman.d/web.ini" <<'EOF'
+    cat > "$root/etc/svcman/services/web.ini" <<'EOF'
 [program:web]
 command=/bin/sh -c "echo web-start ENV=$APP_ENV FLAG=$FLAG; sleep 300"
 depends_on=db,cache
@@ -75,9 +75,9 @@ logfile=__ROOT__/var/log/web.log
 logfile_maxbytes=128B
 logfile_backups=3
 EOF
-    sed -i "s|__ROOT__|$root|" "$root/etc/svcman.d/web.ini"
+    sed -i "s|__ROOT__|$root|" "$root/etc/svcman/services/web.ini"
 
-    cat > "$root/etc/svcman.d/report.ini" <<'EOF'
+    cat > "$root/etc/svcman/services/report.ini" <<'EOF'
 [program:report]
 command=/bin/sleep 300
 depends_on=web
@@ -85,7 +85,7 @@ stopsignal=TERM
 stopwaitsecs=2
 EOF
 
-    cat > "$root/etc/svcman.d/flappy.ini" <<'EOF'
+    cat > "$root/etc/svcman/services/flappy.ini" <<'EOF'
 [program:flappy]
 command=/bin/sh -c "sleep 2; exit 5"
 autorestart=yes
@@ -95,7 +95,7 @@ stopsignal=TERM
 stopwaitsecs=2
 EOF
 
-    cat > "$root/etc/svcman.d/dying.ini" <<'EOF'
+    cat > "$root/etc/svcman/services/dying.ini" <<'EOF'
 [program:dying]
 command=/bin/sh -c "exit 7"
 startsecs=1
@@ -150,9 +150,9 @@ ctl status | grep -qE "^web +STOPPED" || fail "web should not be enabled yet"
 # ------------------------------------------------------- B. recursive enable
 out=$(ctl enable report) || fail "enable report: $?"
 echo "$out" | grep -q "db" || fail "recursive enable missed db: $out"
-[ -L "$root/etc/svcman.d/wants/db.ini" ] || fail "db link missing"
-[ -L "$root/etc/svcman.d/wants/web.ini" ] || fail "web link missing"
-[ -L "$root/etc/svcman.d/wants/report.ini" ] || fail "report link missing"
+[ -L "$root/etc/svcman/enable-services/db.ini" ] || fail "db link missing"
+[ -L "$root/etc/svcman/enable-services/web.ini" ] || fail "web link missing"
+[ -L "$root/etc/svcman/enable-services/report.ini" ] || fail "report link missing"
 
 ctl start report | grep -q "started web" || fail "start report did not start web"
 wait_state web RUNNING || fail "web not RUNNING"
@@ -186,13 +186,13 @@ for i in 1 2 3 4 5 6 7 8; do ctl restart web >/dev/null || fail "restart web #$i
 [ -f "$root/var/log/web.log.2" ] || fail "web.log.2 not created by rotation"
 
 # ------------------------------------------------------- F. reread / update
-sed -i 's/web-start/web-v2/' "$root/etc/svcman.d/web.ini"
+sed -i 's/web-start/web-v2/' "$root/etc/svcman/services/web.ini"
 ctl reread | grep -qE "~ web" || fail "reread should report ~ web"
 ctl update | grep -q "started web" || fail "update did not restart changed web"
 sleep 1
 grep -q "web-v2" "$root/var/log/web.log" || fail "new command not used"
 
-cat > "$root/etc/svcman.d/newprog.ini" <<'EOF'
+cat > "$root/etc/svcman/services/newprog.ini" <<'EOF'
 [program:newprog]
 command=/bin/sleep 60
 stopsignal=TERM
@@ -202,19 +202,33 @@ ctl reread | grep -q "+ newprog (disabled)" || fail "reread new program"
 ctl enable newprog | grep -q newprog || fail "enable newprog"
 ctl update | grep -q "started newprog" || fail "update did not start newprog"
 wait_state newprog RUNNING || fail "newprog not running"
-rm -f "$root/etc/svcman.d/newprog.ini"
+rm -f "$root/etc/svcman/services/newprog.ini"
 ctl update | grep -q "applied 1 change" || fail "update did not remove newprog"
 if ctl status | grep -qE "^newprog +"; then
     fail "newprog still listed"
 fi
 
+# --------------------------------------------- F2. program_dir is appended
+mkdir -p "$root/etc/extra"
+cat > "$root/etc/extra/side.ini" <<'EOF'
+[program:side]
+command=/bin/sleep 60
+EOF
+sed -i "s|^program_dir=.*|program_dir=$root/etc/svcman/services,$root/etc/extra|" \
+    "$root/etc/svcman.conf"
+ctl reread | grep -q "+ side (disabled)" || fail "extra program_dir ignored"
+rm -f "$root/etc/extra/side.ini"
+sed -i "s|^program_dir=.*|program_dir=$root/etc/svcman/services|" \
+    "$root/etc/svcman.conf"
+ctl reread >/dev/null || fail "reread after dropping extra dir"
+
 # --------------------------------------------------------- G. broken configs
-cat > "$root/etc/svcman.d/cyc_a.ini" <<'EOF'
+cat > "$root/etc/svcman/services/cyc_a.ini" <<'EOF'
 [program:cyc_a]
 command=/bin/sleep 60
 depends_on=cyc_b
 EOF
-cat > "$root/etc/svcman.d/cyc_b.ini" <<'EOF'
+cat > "$root/etc/svcman/services/cyc_b.ini" <<'EOF'
 [program:cyc_b]
 command=/bin/sleep 60
 depends_on=cyc_a
@@ -223,9 +237,9 @@ if ctl reread >"$root/err.txt" 2>&1; then
     fail "cycle should fail reread"
 fi
 grep -q "dependency cycle" "$root/err.txt" || fail "cycle message: $(cat "$root/err.txt")"
-rm -f "$root/etc/svcman.d/cyc_a.ini" "$root/etc/svcman.d/cyc_b.ini"
+rm -f "$root/etc/svcman/services/cyc_a.ini" "$root/etc/svcman/services/cyc_b.ini"
 
-cat > "$root/etc/svcman.d/broken.ini" <<'EOF'
+cat > "$root/etc/svcman/services/broken.ini" <<'EOF'
 [program:broken]
 stopsignal=TERM
 EOF
@@ -233,9 +247,9 @@ if ctl reread >"$root/err.txt" 2>&1; then
     fail "missing command should fail"
 fi
 grep -q "missing command" "$root/err.txt" || fail "missing command message"
-rm -f "$root/etc/svcman.d/broken.ini"
+rm -f "$root/etc/svcman/services/broken.ini"
 
-cat > "$root/etc/svcman.d/dangling.ini" <<'EOF'
+cat > "$root/etc/svcman/services/dangling.ini" <<'EOF'
 [program:dangling]
 command=/bin/sleep 60
 depends_on=nosuch
@@ -244,7 +258,7 @@ if ctl reread >"$root/err.txt" 2>&1; then
     fail "dangling dependency should fail"
 fi
 grep -q "unknown program" "$root/err.txt" || fail "dangling message"
-rm -f "$root/etc/svcman.d/dangling.ini"
+rm -f "$root/etc/svcman/services/dangling.ini"
 
 # invalid sockperm must be rejected at config load, not silently ignored
 sed -i "s|^sockfile=.*|&\nsockperm=0999|" "$root/etc/svcman.conf"
@@ -258,9 +272,9 @@ sed -i "s|^sockperm=.*|sockperm=0600|" "$root/etc/svcman.conf"
 if printf 'n\n' | ctl disable db >/dev/null 2>&1; then
     fail "disable db without y must fail"
 fi
-[ -L "$root/etc/svcman.d/wants/db.ini" ] || fail "db link removed without confirmation"
+[ -L "$root/etc/svcman/enable-services/db.ini" ] || fail "db link removed without confirmation"
 printf 'y\n' | ctl disable db >/dev/null 2>&1 || fail "disable db with y"
-[ -e "$root/etc/svcman.d/wants/db.ini" ] && fail "db link still present"
+[ -e "$root/etc/svcman/enable-services/db.ini" ] && fail "db link still present"
 
 if ctl is-enabled db >/dev/null 2>&1; then
     fail "db should be disabled"
@@ -275,7 +289,7 @@ fi
 ctl status inline_demo | grep -q "enabled=yes" || fail "inline lost enabled state"
 
 # --------------------------------------------------------- I. permissions
-chmod 555 "$root/etc/svcman.d/wants"
+chmod 555 "$root/etc/svcman/enable-services"
 set +e
 out=$(ctl enable flappy 2>"$root/perm.err")
 rc=$?
@@ -283,8 +297,8 @@ set -e
 [ "$rc" -eq 3 ] || fail "enable on read-only wants should exit 3, got $rc"
 [ -z "$out" ] || fail "stdout must be empty on permission error"
 grep -q "permission denied" "$root/perm.err" || fail "permission message: $(cat "$root/perm.err")"
-[ -e "$root/etc/svcman.d/wants/flappy.ini" ] && fail "partial link left behind"
-chmod 755 "$root/etc/svcman.d/wants"
+[ -e "$root/etc/svcman/enable-services/flappy.ini" ] && fail "partial link left behind"
+chmod 755 "$root/etc/svcman/enable-services"
 
 # ------------------------------------------------------------- J. restart policy
 ctl enable flappy >/dev/null || fail "enable flappy"
@@ -329,6 +343,31 @@ mode=$(stat -c %a "$root/var/run/svcman.sock" 2>/dev/null || echo "?")
 gid=$(stat -c %g "$root/var/run/svcman.sock")
 [ "$gid" = "$(id -g)" ] || fail "sockgroup not applied (gid $gid)"
 ctl pid | grep -qE '^[0-9]+$' || fail "socket unusable after chmod/chgrp"
+
+# ------------------------------------------------------------ K3. json mode
+pip() { python3 -c "$1"; }
+ctl status --json |
+    pip 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is True; assert any(p["name"]=="web" for p in d["programs"]); assert d["daemon"]["pid"]>0' ||
+    fail "status --json invalid"
+ctl status web --json |
+    pip 'import json,sys; d=json.load(sys.stdin); p=d["program"]; assert p["state"]=="RUNNING"; assert set(p["depends_on"])=={"db","cache"}; assert isinstance(p["pid"],int)' ||
+    fail "status web --json invalid"
+ctl pid web --json |
+    pip 'import json,sys; d=json.load(sys.stdin); assert d["ok"] and d["program"]=="web" and d["pid"]>1' ||
+    fail "pid --json invalid"
+ctl start web --json |
+    pip 'import json,sys; d=json.load(sys.stdin); assert d["ok"] and d["command"]=="start"; assert isinstance(d["messages"],list)' ||
+    fail "start --json invalid"
+ctl pid nosuch --json 2>&1 |
+    pip 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False; assert d["error"]["code"]==2; assert "nosuch" in d["error"]["message"]' ||
+    fail "pid error --json invalid"
+"$CTL" --socket unix:///nonexistent-sock status --json 2>&1 |
+    pip 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["error"]["code"]==6' ||
+    fail "connect error --json invalid"
+ctl is-enabled db --json |
+    pip 'import json,sys; d=json.load(sys.stdin); assert d["enabled"] is True' ||
+    fail "is-enabled --json invalid"
+
 ctl shutdown >/dev/null || fail "shutdown after perm test"
 n=0
 while ps -p "$dpid" >/dev/null 2>&1; do
