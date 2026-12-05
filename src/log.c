@@ -1,10 +1,60 @@
 #include "svcman.h"
 
 /*
- * Size based rotation shared by per-program logs and the daemon's own log.
- * When maxbytes is exceeded, the current file becomes ".1" and older
- * backups shift up:  .1 -> .2 -> ... -> .N (oldest dropped).
+ * Logging used to be one file per program. Now every line travels through a
+ * shared memory ring to svcmanlogd; the file under var/log/svcman.log only
+ * receives lines while the ring cannot be used at all (bootstrap) or while
+ * nobody is draining it (degraded). It is appended forever on purpose: the
+ * volume is tiny because normal operation never touches it.
  */
+
+static sv_ring g_ring;
+static int g_have_ring;
+static int g_state = SV_LOG_BOOT;
+static int g_fallback_fd = -1;
+static int g_fallback_dead;
+static uint64_t g_last_tail;
+static int64_t g_last_progress;
+static char g_shm[128];
+static char g_fallback_path[SV_PATHMAX];
+
+int64_t now_ms(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static const char *level_names[] = {
+    "EMERG", "ALERT", "CRIT", "ERR", "WARNING", "NOTICE", "INFO", "DEBUG"
+};
+
+const char *log_level_name(int level)
+{
+    if (level < 0 || level > 7)
+        return "INFO";
+    return level_names[level];
+}
+
+int log_level_parse(const char *name)
+{
+    int i;
+
+    for (i = 0; i < 8; i++)
+        if (strcasecmp(name, level_names[i]) == 0)
+            return i;
+    if (strcasecmp(name, "WARN") == 0)
+        return 4;
+    if (strcasecmp(name, "ERROR") == 0)
+        return 3;
+    if (strcasecmp(name, "CRITICAL") == 0)
+        return 2;
+    return -1;
+}
+
+/* ---- rotation, shared with svcmanlogd -------------------------------- */
+
 static void rotate_path(const char *path, int backups)
 {
     char from[SV_PATHMAX], to[SV_PATHMAX];
@@ -16,9 +66,7 @@ static void rotate_path(const char *path, int backups)
         for (i = backups - 1; i >= 1; i--) {
             snprintf(from, sizeof from, "%s.%d", path, i);
             snprintf(to, sizeof to, "%s.%d", path, i + 1);
-            if (rename(from, to) != 0 && errno != ENOENT) {
-                /* keep going: a stale backup should not block new logs */
-            }
+            rename(from, to);
         }
         snprintf(to, sizeof to, "%s.1", path);
         if (rename(path, to) != 0 && errno != ENOENT)
@@ -28,6 +76,11 @@ static void rotate_path(const char *path, int backups)
     }
 }
 
+void log_rotate_now(const char *path, int backups)
+{
+    rotate_path(path, backups);
+}
+
 static int open_log(const char *path, int *fdp, off_t *sizep)
 {
     struct stat st;
@@ -35,10 +88,7 @@ static int open_log(const char *path, int *fdp, off_t *sizep)
 
     if (fd < 0)
         return -1;
-    if (fstat(fd, &st) == 0)
-        *sizep = st.st_size;
-    else
-        *sizep = 0;
+    *sizep = (fstat(fd, &st) == 0) ? st.st_size : 0;
     *fdp = fd;
     return 0;
 }
@@ -68,68 +118,190 @@ int log_write_raw(const char *path, long maxbytes, int backups,
         if (open_log(path, fdp, sizep) != 0)
             return -1;
     }
-    if (write(*fdp, buf, (size_t)len) != len) {
-        /* fd may be a pipe/closed: reset so next call reopens */
+    if (write(*fdp, buf, (size_t)len) != len)
         return -1;
-    }
     *sizep += len;
     return 0;
 }
 
-int log_open(program *p)
+/* ---- fallback file --------------------------------------------------- */
+
+static void fallback_write(const char *line, size_t len)
 {
-    if (p->log_fd >= 0)
-        return 0;
-    return open_log(p->logfile, &p->log_fd, &p->log_size);
+    char stamp[32];
+    struct tm tm;
+    time_t t = time(NULL);
+    char buf[4300];
+    int n;
+
+    if (g_fallback_dead)
+        return;
+    if (g_fallback_fd < 0) {
+        g_fallback_fd = open(g_fallback_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (g_fallback_fd < 0) {
+            g_fallback_dead = 1;    /* ENOSPC/EROFS: do not retry every line */
+            return;
+        }
+    }
+    localtime_r(&t, &tm);
+    strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &tm);
+    n = snprintf(buf, sizeof buf, "%s %.*s\n", stamp, (int)len, line);
+    if (n < 0)
+        return;
+    if (n >= (int)sizeof buf)
+        n = (int)sizeof buf - 1;
+    if (write(g_fallback_fd, buf, (size_t)n) < 0)
+        g_fallback_dead = 1;
 }
 
-void log_close(program *p)
+/* Replay what the ring already holds, for the case where nothing drains it. */
+static void fallback_dump_ring(void)
 {
-    if (p->log_fd >= 0) {
-        close(p->log_fd);
-        p->log_fd = -1;
+    uint64_t cur;
+    sv_rec_view v;
+    char buf[4600];
+    struct tm tm;
+    time_t t;
+    int n;
+
+    ring_scan_init(&g_ring, &cur);
+    while (ring_scan_next(&g_ring, &cur, &v) == 1) {
+        t = (time_t)(v.wall_ms / 1000);
+        localtime_r(&t, &tm);
+        n = snprintf(buf, sizeof buf, T("%04d-%02d-%02d %02d:%02d:%02d %-5s %.*s[%u]: %.*s\n"),
+                     tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                     tm.tm_hour, tm.tm_min, tm.tm_sec,
+                     T(log_level_name((int)v.level)),
+                     (int)v.tag_len, v.tag, v.pid,
+                     (int)v.msg_len, v.msg);
+        if (n < 0)
+            continue;
+        if (n >= (int)sizeof buf)
+            n = (int)sizeof buf - 1;
+        if (g_fallback_dead)
+            return;
+        if (g_fallback_fd < 0) {
+            g_fallback_fd = open(g_fallback_path,
+                                 O_WRONLY | O_CREAT | O_APPEND, 0644);
+            if (g_fallback_fd < 0) {
+                g_fallback_dead = 1;
+                return;
+            }
+        }
+        if (write(g_fallback_fd, buf, (size_t)n) < 0) {
+            g_fallback_dead = 1;
+            return;
+        }
     }
 }
 
-int log_write(program *p, const char *fmt, ...)
-{
-    char buf[4096];
-    va_list ap;
+/* ---- sink ------------------------------------------------------------ */
 
-    va_start(ap, fmt);
-    vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    return log_write_raw(p->logfile, p->log_maxbytes, p->log_backups,
-                         &p->log_fd, &p->log_size, "%s", buf);
+void sv_log_init(cfg *c)
+{
+    char err[256];
+
+    /* [svcman] logfile names the fallback file, never the program capture */
+    snprintf(g_fallback_path, sizeof g_fallback_path, "%s",
+             c->logfile[0] ? c->logfile : SV_DEFAULT_LOG);
+    ring_shm_name(g_shm, sizeof g_shm, c->confpath);
+    snprintf(c->shm_name, sizeof c->shm_name, "%s", g_shm);
+
+    /*
+     * The supervisor creates the ring when it is not there yet, so services
+     * started before svcmanlogd are already captured instead of waiting for a
+     * handshake. The log daemon attaches to the same segment.
+     */
+    if (ring_open_shm(&g_ring, g_shm, err, sizeof err) != 0 &&
+        ring_create_shm(&g_ring, g_shm, 5u * 1024u * 1024u,
+                        err, sizeof err) != 0) {
+        g_have_ring = 0;
+        g_state = SV_LOG_BOOT;
+        return;
+    }
+    g_have_ring = 1;
+    g_state = SV_LOG_DIRECT;
+    g_last_tail = g_ring.hdr->tail;
+    g_last_progress = now_ms();
 }
 
-static int g_dlog_fd = -1;
-static off_t g_dlog_size = 0;
-static char g_dlog_path[SV_PATHMAX];
+int sv_log_state(void)
+{
+    return g_state;
+}
+
+void sv_log_tick(cfg *c)
+{
+    uint64_t head, tail;
+    int64_t now;
+
+    (void)c;
+    if (!g_have_ring)
+        return;
+    head = g_ring.hdr->head;
+    tail = g_ring.hdr->tail;
+    now = now_ms();
+    if (tail != g_last_tail) {
+        g_last_tail = tail;
+        g_last_progress = now;
+        if (g_state == SV_LOG_DEGRADED)
+            g_state = SV_LOG_DIRECT;
+        return;
+    }
+    /*
+     * Records are waiting but nothing came out of the ring for a while: no
+     * log daemon is draining it, so keep a copy on disk as well.
+     */
+    if (head != tail && g_last_progress && now - g_last_progress > 3000 &&
+        g_state == SV_LOG_DIRECT) {
+        g_state = SV_LOG_DEGRADED;
+        {
+            const char *note = T("log ring is not drained, copying to this file");
+            fallback_write(note, strlen(note));
+        }
+        fallback_dump_ring();
+    }
+}
+
+void sv_log_close(void)
+{
+    if (g_have_ring)
+        ring_detach(&g_ring);
+    g_have_ring = 0;
+    if (g_fallback_fd >= 0) {
+        close(g_fallback_fd);
+        g_fallback_fd = -1;
+    }
+}
+
+void sv_log_line(cfg *c, uint16_t source, int level, const char *tag,
+                 const char *msg, size_t len)
+{
+    int stored = 0;
+
+    (void)c;
+    if (g_have_ring &&
+        ring_put(&g_ring, source, (uint16_t)level, (uint32_t)getpid(),
+                 tag, msg, len, now_ms()) == 0)
+        stored = 1;
+    else if (g_have_ring)
+        g_state = SV_LOG_DEGRADED;
+    if (stored && g_state == SV_LOG_DIRECT)
+        return;
+    fallback_write(msg, len);
+}
+
+/* ---- daemon messages ------------------------------------------------- */
 
 void dlog(cfg *c, const char *fmt, ...)
 {
     char buf[4096];
-    char stamp[32];
-    struct tm tm;
-    time_t t = time(NULL);
     va_list ap;
 
-    localtime_r(&t, &tm);
-    strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &tm);
-
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof buf, fmt, ap);
+    vsnprintf(buf, sizeof buf, T(fmt), ap);
     va_end(ap);
-
-    if (strcmp(g_dlog_path, c->logfile) != 0) {
-        if (g_dlog_fd >= 0)
-            close(g_dlog_fd);
-        g_dlog_fd = -1;
-        snprintf(g_dlog_path, sizeof g_dlog_path, "%s", c->logfile);
-    }
-    log_write_raw(c->logfile, c->log_maxbytes, c->log_backups,
-                  &g_dlog_fd, &g_dlog_size, "%s [svcman] %s\n", stamp, buf);
+    sv_log_line(c, SV_SRC_SVCMAN, 6, "svcman", buf, strlen(buf));
     if (sv_foreground)
-        fprintf(stderr, "[svcman] %s\n", buf);
+        fprintf(stderr, T("[svcman] %s\n"), buf);
 }

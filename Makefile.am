@@ -1,4 +1,4 @@
-bin_PROGRAMS = svcman svcmanctl
+bin_PROGRAMS = svcman svcmanctl svcmanlogd
 
 AM_CPPFLAGS = \
 	-I$(srcdir)/include \
@@ -17,7 +17,9 @@ COMMON_SRC = \
 	src/graph.c \
 	src/proc.c \
 	src/log.c \
+	src/ring.c \
 	src/cmd_enable.c \
+	src/i18n.c \
 	src/json.c
 
 if INIH_BUNDLED
@@ -39,11 +41,15 @@ endif
 svcman_SOURCES = $(COMMON_SRC) $(INI_SRC) $(EV_SRC) src/main.c src/ctl.c
 svcman_LDADD = $(LIBEVENT_LIBS) $(INIH_LIBS)
 
-svcmanctl_SOURCES = $(COMMON_SRC) $(INI_SRC) src/ctl_main.c
+svcmanctl_SOURCES = $(COMMON_SRC) $(INI_SRC) src/ctl_main.c src/logcat.c
 svcmanctl_LDADD = $(INIH_LIBS)
 
+svcmanlogd_SOURCES = $(INI_SRC) src/logd.c src/log.c src/ring.c \
+	src/util.c src/sockaddr.c src/i18n.c
+svcmanlogd_LDADD = $(INIH_LIBS)
+
 confdir = $(prefix)/etc/svcman
-conf_DATA = etc/svcman.conf
+conf_DATA = etc/svcman.conf etc/svcmanlogd.conf
 
 exampledir = $(prefix)/share/svcman/examples
 example_DATA = \
@@ -54,17 +60,24 @@ example_DATA = \
 install-data-hook:
 	$(MKDIR_P) $(DESTDIR)$(prefix)/etc/svcman/services
 	$(MKDIR_P) $(DESTDIR)$(prefix)/etc/svcman/enable-services
+	$(MKDIR_P) $(DESTDIR)$(localedir)/zh_CN/LC_MESSAGES
+	$(MKDIR_P) $(DESTDIR)$(localedir)/en/LC_MESSAGES
+	$(INSTALL_DATA) $(srcdir)/po/zh_CN.po $(DESTDIR)$(localedir)/zh_CN/LC_MESSAGES/svcman.po
+	$(INSTALL_DATA) $(srcdir)/po/en.po $(DESTDIR)$(localedir)/en/LC_MESSAGES/svcman.po
 
 uninstall-hook:
 	-rmdir $(DESTDIR)$(prefix)/etc/svcman/services 2>/dev/null || true
 	-rmdir $(DESTDIR)$(prefix)/etc/svcman/enable-services 2>/dev/null || true
 
 EXTRA_DIST = \
+	tests/smoke.sh tests/integration.sh tests/logging.sh tests/logd.sh \
+	tests/autorestart.sh tests/startretries.sh tests/i18n.sh \
 	README.md \
 	etc/svcman.conf \
 	examples/db.ini \
 	examples/cache.ini \
 	examples/web.ini \
-	scripts/install-demo.sh
+	scripts/install-demo.sh \
+	po/svcman.pot po/zh_CN.po po/en.po
 
 CLEANFILES = *~

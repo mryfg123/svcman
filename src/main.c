@@ -24,6 +24,8 @@ static void on_tick(void *ud)
         return;
     }
     proc_poll(&g_cfg);
+    proc_drain(&g_cfg);
+    sv_log_tick(&g_cfg);
 }
 
 static void write_all(int fd, const char *buf, size_t len)
@@ -89,7 +91,7 @@ static int lock_pidfile(cfg *c)
 
     fd = open(c->pidfile, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) {
-        fprintf(stderr, "svcman: pidfile %s: %s\n", c->pidfile,
+        fprintf(stderr, T("svcman: pidfile %s: %s\n"), c->pidfile,
                 errno_hint(errno));
         return -1;
     }
@@ -97,10 +99,10 @@ static int lock_pidfile(cfg *c)
         if (errno == EWOULDBLOCK || errno == EAGAIN) {
             memset(buf, 0, sizeof buf);
             len = (int)read(fd, buf, sizeof buf - 1);
-            fprintf(stderr, "svcman: already running, pid=%s\n",
+            fprintf(stderr, T("svcman: already running, pid=%s\n"),
                     len > 0 ? trim(buf) : "?");
         } else {
-            fprintf(stderr, "svcman: flock %s: %s\n", c->pidfile,
+            fprintf(stderr, T("svcman: flock %s: %s\n"), c->pidfile,
                     errno_hint(errno));
         }
         close(fd);
@@ -109,7 +111,7 @@ static int lock_pidfile(cfg *c)
     snprintf(buf, sizeof buf, "%d\n", (int)getpid());
     if (ftruncate(fd, 0) != 0 ||
         write(fd, buf, strlen(buf)) < 0) {
-        fprintf(stderr, "svcman: cannot write pidfile %s\n", c->pidfile);
+        fprintf(stderr, T("svcman: cannot write pidfile %s\n"), c->pidfile);
         close(fd);
         return -1;
     }
@@ -127,7 +129,7 @@ static int apply_rlimits(cfg *c)
         if (rl.rlim_max < rl.rlim_cur)
             rl.rlim_max = rl.rlim_cur;
         if (setrlimit(RLIMIT_NOFILE, &rl) != 0)
-            dlog(c, "warning: cannot raise RLIMIT_NOFILE: %s", errno_hint(errno));
+            dlog(c, T("warning: cannot raise RLIMIT_NOFILE: %s"), errno_hint(errno));
     }
     if (getrlimit(RLIMIT_NPROC, &rl) == 0 && c->minprocs > 0 &&
         (long)rl.rlim_cur < c->minprocs) {
@@ -135,7 +137,7 @@ static int apply_rlimits(cfg *c)
         if (rl.rlim_max < rl.rlim_cur)
             rl.rlim_max = rl.rlim_cur;
         if (setrlimit(RLIMIT_NPROC, &rl) != 0)
-            dlog(c, "warning: cannot raise RLIMIT_NPROC: %s", errno_hint(errno));
+            dlog(c, T("warning: cannot raise RLIMIT_NPROC: %s"), errno_hint(errno));
     }
     return 0;
 }
@@ -175,12 +177,13 @@ static int daemonize(void)
 static void usage(FILE *out)
 {
     fprintf(out,
-        "usage: svcman [--config FILE] [--socket DESC] [--non-root] [-d] [-h]\n"
-        "  --config FILE   main configuration (default " SV_CONF_PATH ")\n"
-        "  --socket DESC   unix:///path or unix_abstract:name\n"
-        "  --non-root      suppress the non-root warning\n"
-        "  -d, --daemon    detach and run in the background\n"
-        "  -f, --foreground  stay in the foreground (default)\n");
+        T("usage: svcman [--config FILE] [--socket DESC] [--non-root] [-d] [-h]\n"
+          "  --config FILE   main configuration (default %s)\n"
+          "  --socket DESC   unix:///path or unix_abstract:name\n"
+          "  --non-root      suppress the non-root warning\n"
+          "  -d, --daemon    detach and run in the background\n"
+          "  -f, --foreground  stay in the foreground (default)\n"),
+        SV_CONF_PATH);
 }
 
 int main(int argc, char **argv)
@@ -194,6 +197,7 @@ int main(int argc, char **argv)
     size_t salen;
     int is_abstract;
 
+    sv_i18n_init(NULL);
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--config") == 0 && i + 1 < argc)
             conf = argv[++i];
@@ -222,22 +226,25 @@ int main(int argc, char **argv)
     sv_foreground = !daemon_flag;
     if (!sv_is_root && !non_root_flag)
         fprintf(stderr,
-                "svcman: warning: non-root: 'user' and resource limits "
-                "(minfds/minprocs) are ignored (pass --non-root to silence)\n");
+                T("svcman: warning: non-root: 'user' and resource limits "
+                "(minfds/minprocs) are ignored (pass --non-root to silence)\n"));
 
     rc = cfg_load_full(&g_cfg, conf, err, sizeof err);
     if (rc != 0) {
-        fprintf(stderr, "svcman: %s\n", err);
+        fprintf(stderr, T("svcman: %s\n"), err);
         return SV_EX_CONFIG;
     }
     if (sock_override)
         snprintf(g_cfg.sockfile, sizeof g_cfg.sockfile, "%s", sock_override);
+    sv_i18n_init(g_cfg.lang);
+
+    sv_log_init(&g_cfg);
 
     if (sv_is_root)
         apply_rlimits(&g_cfg);
 
     if (daemon_flag && daemonize() != 0) {
-        fprintf(stderr, "svcman: cannot daemonize\n");
+        fprintf(stderr, T("svcman: cannot daemonize\n"));
         return SV_EX_USAGE;
     }
 
@@ -245,7 +252,7 @@ int main(int argc, char **argv)
         return SV_EX_USAGE;
 
     if (sock_parse(g_cfg.sockfile, &sa, &salen, &is_abstract, err, sizeof err) != 0) {
-        fprintf(stderr, "svcman: socket: %s\n", err);
+        fprintf(stderr, T("svcman: socket: %s\n"), err);
         return SV_EX_CONFIG;
     }
     g_sock_abstract = is_abstract;
@@ -256,33 +263,35 @@ int main(int argc, char **argv)
     signal(SIGINT, on_signal);
 
     if (ev_init(err, sizeof err) != 0) {
-        fprintf(stderr, "svcman: %s\n", err);
+        fprintf(stderr, T("svcman: %s\n"), err);
         return SV_EX_USAGE;
     }
     if (ev_add_listener(&sa, salen, is_abstract, g_cfg.sock_perm,
                         g_cfg.sock_group[0] ? g_cfg.sock_group : NULL,
                         on_conn, NULL, err, sizeof err) != 0) {
-        fprintf(stderr, "svcman: %s\n", err);
+        fprintf(stderr, T("svcman: %s\n"), err);
         return errno_exitcode(errno);
     }
     ev_add_tick(200, on_tick, NULL);
 
-    dlog(&g_cfg, "svcman %s started, pid=%d, socket=%s, programs=%d",
+    dlog(&g_cfg, T("svcman %s started, pid=%d, socket=%s, programs=%d"),
          SVCMAN_VERSION, (int)getpid(), g_cfg.sockfile, g_cfg.nprogs);
 
     {
         char out[2048] = "";
         graph_start_all_enabled(&g_cfg, out, sizeof out);
         if (out[0])
-            dlog(&g_cfg, "autostart: %s", out);
+            dlog(&g_cfg, T("autostart: %s"), out);
     }
 
     sv_runtime_active = 1;
     ev_run();
     sv_runtime_active = 0;
 
-    dlog(&g_cfg, "shutting down");
+    dlog(&g_cfg, T("shutting down"));
     proc_stop_all(&g_cfg);
+    proc_drain(&g_cfg);
+    sv_log_close();
     ev_shutdown();
     if (!g_sock_abstract && g_sock_path[0])
         unlink(g_sock_path);

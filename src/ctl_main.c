@@ -106,7 +106,7 @@ static int talk(const char *sock_desc, const char *request,
         if (json_mode)
             jerr(SV_EX_CONFIG, cmd, err);
         else
-            fprintf(stderr, "svcmanctl: %s\n", err);
+            fprintf(stderr, T("svcmanctl: %s\n"), err);
         return SV_EX_CONFIG;
     }
     fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -114,17 +114,17 @@ static int talk(const char *sock_desc, const char *request,
         if (json_mode)
             jerr(SV_EX_USAGE, cmd, strerror(errno));
         else
-            fprintf(stderr, "svcmanctl: socket: %s\n", strerror(errno));
+            fprintf(stderr, T("svcmanctl: socket: %s\n"), strerror(errno));
         return SV_EX_USAGE;
     }
     if (connect(fd, (struct sockaddr *)&sa, salen) != 0) {
         if (json_mode) {
             char msg[512];
-            snprintf(msg, sizeof msg, "daemon not running (socket: %s)",
+            snprintf(msg, sizeof msg, T("daemon not running (socket: %s)"),
                      sock_desc);
             jerr(SV_EX_NO_DAEMON, cmd, msg);
         } else {
-            fprintf(stderr, "daemon not running (socket: %s)\n", sock_desc);
+            fprintf(stderr, T("daemon not running (socket: %s)\n"), sock_desc);
         }
         close(fd);
         return SV_EX_NO_DAEMON;
@@ -133,7 +133,7 @@ static int talk(const char *sock_desc, const char *request,
         if (json_mode)
             jerr(SV_EX_USAGE, cmd, strerror(errno));
         else
-            fprintf(stderr, "svcmanctl: write: %s\n", strerror(errno));
+            fprintf(stderr, T("svcmanctl: write: %s\n"), strerror(errno));
         close(fd);
         return SV_EX_USAGE;
     }
@@ -154,9 +154,9 @@ static int talk(const char *sock_desc, const char *request,
     resp[used] = '\0';
     if (used == 0) {
         if (json_mode)
-            jerr(SV_EX_CONFIG, cmd, "bad response: empty");
+            jerr(SV_EX_CONFIG, cmd, T("bad response: empty"));
         else
-            fprintf(stderr, "bad response: empty\n");
+            fprintf(stderr, T("bad response: empty\n"));
         free(resp);
         return SV_EX_CONFIG;
     }
@@ -179,9 +179,9 @@ static int talk(const char *sock_desc, const char *request,
                 p++;
             if (valid_pid_string(p, &pid) != 0) {
                 if (json_mode)
-                    jerr(SV_EX_CONFIG, cmd, "bad response");
+                    jerr(SV_EX_CONFIG, cmd, T("bad response"));
                 else
-                    fprintf(stderr, "bad response: %s\n", first);
+                    fprintf(stderr, T("bad response: %s\n"), first);
                 free(resp);
                 return SV_EX_CONFIG;
             }
@@ -208,7 +208,7 @@ static int talk(const char *sock_desc, const char *request,
                 if (rest[0] && rest[strlen(rest) - 1] != '\n')
                     putchar('\n');
             } else
-                jerr(SV_EX_CONFIG, cmd, "malformed json from daemon");
+                jerr(SV_EX_CONFIG, cmd, T("malformed json from daemon"));
         } else if (json_mode) {
             jmessages(cmd, name, rest);
         } else {
@@ -232,16 +232,16 @@ static int talk(const char *sock_desc, const char *request,
     }
     if (strcmp(first, "NEED_CONFIRM") == 0) {
         if (json_mode)
-            jerr(SV_EX_CANCEL, cmd, "confirmation required, pass -y");
+            jerr(SV_EX_CANCEL, cmd, T("confirmation required, pass -y"));
         else
             fputs(rest, stderr);
         free(resp);
         return SV_EX_CANCEL;
     }
     if (json_mode)
-        jerr(SV_EX_CONFIG, cmd, "bad response from daemon");
+        jerr(SV_EX_CONFIG, cmd, T("bad response from daemon"));
     else
-        fprintf(stderr, "bad response: %s\n", first);
+        fprintf(stderr, T("bad response: %s\n"), first);
     free(resp);
     return SV_EX_CONFIG;
 }
@@ -274,7 +274,7 @@ static int ask_yes(void)
     char line[64];
     char *t;
 
-    fprintf(stderr, "type y to confirm, anything else cancels: ");
+    fprintf(stderr, T("type y to confirm, anything else cancels: "));
     fflush(stderr);
     if (!fgets(line, sizeof line, stdin))
         return 0;
@@ -295,7 +295,7 @@ static void jconfirm_needed(const char *name, const char *warn)
     jw_key(&w, "program"); jw_str(&w, name);
     jw_key(&w, "error"); jw_obj(&w);
     jw_key(&w, "code"); jw_int(&w, SV_EX_CANCEL);
-    jw_key(&w, "message"); jw_str(&w, "confirmation required, pass -y");
+    jw_key(&w, "message"); jw_str(&w, T("confirmation required, pass -y"));
     jw_obj_end(&w);
     jw_key(&w, "required_by"); jw_arr(&w);
     while (p && *p) {
@@ -319,12 +319,14 @@ static void jconfirm_needed(const char *name, const char *warn)
 static void usage(void)
 {
     fprintf(stderr,
-        "usage: svcmanctl [--config FILE] [--socket DESC] [-y] [--json] "
+        T("usage: svcmanctl [--config FILE] [--socket DESC] [-y] [--json] "
         "<command> [args]\n"
         "commands:\n"
         "  status [name]   start <name>   stop <name>   restart <name>\n"
         "  pid [name]      reread         update         reload\n"
-        "  enable <name>   disable <name> is-enabled <name>   ping   shutdown\n");
+        "  enable <name>   disable <name> is-enabled <name>   ping   shutdown\n"
+        "  logcat [-d] [-f] [-b TAG] [-t FROM,TO] [-n N] [--json] [--status]\n"
+        "  logd-status\n"));
 }
 
 int main(int argc, char **argv)
@@ -332,13 +334,17 @@ int main(int argc, char **argv)
     const char *conf = SV_CONF_PATH;
     const char *sock_opt = NULL;
     const char *sock_desc = NULL;
+    const char *log_sock_opt = NULL;
+    const char *log_desc = NULL;
     const char *cmd = NULL;
     const char *name = NULL;
-    char *args[8];
+    char *args[16];
     int nargs = 0;
     int json_mode = 0;
     int assume_yes = 0;
     int in_args = 0;
+
+    sv_i18n_init(NULL);
     int i, rc;
     char err[256];
     cfg *c = NULL;
@@ -353,6 +359,10 @@ int main(int argc, char **argv)
             sock_opt = argv[++i];
         else if (strncmp(argv[i], "--socket=", 9) == 0)
             sock_opt = argv[i] + 9;
+        else if (strcmp(argv[i], "--log-socket") == 0 && i + 1 < argc)
+            log_sock_opt = argv[++i];
+        else if (strncmp(argv[i], "--log-socket=", 13) == 0)
+            log_sock_opt = argv[i] + 13;
         else if (strcmp(argv[i], "-y") == 0 || strcmp(argv[i], "--yes") == 0)
             assume_yes = 1;
         else if (strcmp(argv[i], "--json") == 0)
@@ -365,12 +375,14 @@ int main(int argc, char **argv)
         } else if (!cmd) {
             cmd = argv[i];
             in_args = 1;
-        } else if (in_args && nargs < 8) {
+        } else if (in_args && nargs < 16) {
             args[nargs++] = argv[i];
         }
     }
     if (nargs > 0)
         name = args[0];
+    if (json_mode && cmd && strcmp(cmd, "logcat") == 0 && nargs < 16)
+        args[nargs++] = "--json";
 
     if (!cmd || strcmp(cmd, "help") == 0) {
         usage();
@@ -383,13 +395,15 @@ int main(int argc, char **argv)
         int loaded = 0;
 
         rc = cfg_load_light(&light, conf, err, sizeof err);
-        if (rc == 0)
+        if (rc == 0) {
+            sv_i18n_init(light.lang);
             loaded = 1;
+        }
         else if (rc == -1) {
             if (json_mode)
                 jerr(SV_EX_CONFIG, cmd, err);
             else
-                fprintf(stderr, "svcmanctl: %s\n", err);
+                fprintf(stderr, T("svcmanctl: %s\n"), err);
             return SV_EX_CONFIG;
         }
         if (sock_opt)
@@ -400,6 +414,25 @@ int main(int argc, char **argv)
             sock_desc = light.sockfile;
         else
             sock_desc = SV_DEFAULT_SOCK;
+
+        if (log_sock_opt)
+            log_desc = log_sock_opt;
+        else if ((log_desc = getenv("SVCMAN_LOG_SOCK")) && *log_desc)
+            ;
+        else if (loaded)
+            log_desc = light.log_socket;
+        else
+            log_desc = SV_DEFAULT_LOG_SOCK;
+    }
+
+    /* logcat and logd-status talk to svcmanlogd, not to the supervisor */
+    if (strcmp(cmd, "logcat") == 0)
+        return logcat_run(log_desc, nargs, args);
+    if (strcmp(cmd, "logd-status") == 0) {
+        char *a[1];
+
+        a[0] = "--status";
+        return logcat_run(log_desc, 1, a);
     }
 
     /* enable / disable / is-enabled work on the filesystem, not the daemon */
@@ -412,9 +445,9 @@ int main(int argc, char **argv)
 
         if (!name) {
             if (json_mode)
-                jerr(SV_EX_USAGE, cmd, "missing program name");
+                jerr(SV_EX_USAGE, cmd, T("missing program name"));
             else
-                fprintf(stderr, "svcmanctl: missing program name\n");
+                fprintf(stderr, T("svcmanctl: missing program name\n"));
             return SV_EX_USAGE;
         }
         c = xmalloc(sizeof *c);
@@ -422,7 +455,7 @@ int main(int argc, char **argv)
             if (json_mode)
                 jerr(SV_EX_CONFIG, cmd, err2);
             else
-                fprintf(stderr, "svcmanctl: %s\n", err2);
+                fprintf(stderr, T("svcmanctl: %s\n"), err2);
             return SV_EX_CONFIG;
         }
         if (strcmp(cmd, "is-enabled") == 0) {
@@ -430,7 +463,7 @@ int main(int argc, char **argv)
             int on = 0;
             if (!p) {
                 char msg[256];
-                snprintf(msg, sizeof msg, "unknown program: %s", name);
+                snprintf(msg, sizeof msg, T("unknown program: %s"), name);
                 if (json_mode)
                     jerr(SV_EX_CONFIG, cmd, msg);
                 else
@@ -443,9 +476,9 @@ int main(int argc, char **argv)
                        path_join(link, sizeof link, c->enable_dirs[0], name) != 0 ||
                        strlen(link) + 4 >= sizeof link) {
                 if (json_mode)
-                    jerr(SV_EX_CONFIG, cmd, "path too long");
+                    jerr(SV_EX_CONFIG, cmd, T("path too long"));
                 else
-                    fprintf(stderr, "svcmanctl: path too long\n");
+                    fprintf(stderr, T("svcmanctl: path too long\n"));
                 return SV_EX_CONFIG;
             } else {
                 strcat(link, ".ini");
@@ -499,12 +532,12 @@ int main(int argc, char **argv)
                     }
                 } else {
                     fprintf(stderr,
-                            "warning: %s is required by enabled service(s):\n%s",
+                            T("warning: %s is required by enabled service(s):\n%s"),
                             name, warn);
                     fprintf(stderr,
-                            "these services will not start after disable.\n");
+                            T("these services will not start after disable.\n"));
                     if (!assume_yes && !ask_yes()) {
-                        fprintf(stderr, "canceled\n");
+                        fprintf(stderr, T("canceled\n"));
                         return SV_EX_CANCEL;
                     }
                 }

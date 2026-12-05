@@ -5,6 +5,10 @@
 #
 #   tests/integration.sh ./build/svcman ./build/svcmanctl
 set -e
+# These suites assert English wording, so pin LANG. Language selection is
+# configuration first, then LANG; the Chinese path is covered by tests/i18n.sh.
+: "${LANG:=en_US.UTF-8}"
+export LANG
 SVCMAN=${1:?usage: integration.sh <svcman> <svcmanctl>}
 CTL=${2:?usage: integration.sh <svcman> <svcmanctl>}
 root=$(mktemp -d)
@@ -25,10 +29,9 @@ write_conf() {
 [svcman]
 sockfile=$sock
 pidfile=$root/var/run/svcman.pid
+# daemon fallback log: receives lines only while svcmanlogd is unreachable
 logfile=$root/var/log/svcman.log
 logdir=$root/var/log
-logfile_maxbytes=2MB
-logfile_backups=3
 program_dir=$root/etc/svcman/services
 enable_dir=$root/etc/svcman/enable-services
 minfds=4096
@@ -48,8 +51,6 @@ command=/bin/sleep 300
 environment=DB_ENV=1
 stopsignal=INT
 stopwaitsecs=2
-logfile_maxbytes=1MB
-logfile_backups=3
 EOF
 
     cat > "$root/etc/svcman/services/cache.ini" <<'EOF'
@@ -71,11 +72,8 @@ stopwaitsecs=2
 autorestart=no
 startsecs=1
 startretries=3
-logfile=__ROOT__/var/log/web.log
-logfile_maxbytes=128B
-logfile_backups=3
+# no logfile: program output always goes through the supervisor's pipe
 EOF
-    sed -i "s|__ROOT__|$root|" "$root/etc/svcman/services/web.ini"
 
     cat > "$root/etc/svcman/services/report.ini" <<'EOF'
 [program:report]
@@ -104,6 +102,10 @@ stopsignal=TERM
 stopwaitsecs=2
 EOF
 }
+
+# No log daemon runs in this test, so the supervisor mirrors to the file once
+# it notices nobody drains the ring.
+settle() { sleep 4; }
 
 wait_state() {
     name=$1
@@ -157,7 +159,8 @@ echo "$out" | grep -q "db" || fail "recursive enable missed db: $out"
 ctl start report | grep -q "started web" || fail "start report did not start web"
 wait_state web RUNNING || fail "web not RUNNING"
 wait_state report RUNNING || fail "report not RUNNING"
-grep -q "ENV=prod FLAG=1" "$root/var/log/web.log" || fail "environment not passed"
+settle
+grep -q "ENV=prod FLAG=1" "$root/var/log/svcman.log" || fail "environment not passed"
 
 # --------------------------------------------------------------- C. pid / misc
 pid=$(ctl pid) || fail "daemon pid"
@@ -180,17 +183,18 @@ wait_state cache STOPPED || fail "cache should stop"
 ctl start report >/dev/null || fail "start report again"
 wait_state report RUNNING || fail "report restart"
 
-# ------------------------------------------------------------ E. log rotation
+# ------------------------------------------------- E. capture through pipes
 for i in 1 2 3 4 5 6 7 8; do ctl restart web >/dev/null || fail "restart web #$i"; done
-[ -f "$root/var/log/web.log.1" ] || fail "web.log.1 not created by rotation"
-[ -f "$root/var/log/web.log.2" ] || fail "web.log.2 not created by rotation"
+settle
+grep -q "web-start" "$root/var/log/svcman.log" || fail "program output not captured"
 
 # ------------------------------------------------------- F. reread / update
 sed -i 's/web-start/web-v2/' "$root/etc/svcman/services/web.ini"
 ctl reread | grep -qE "~ web" || fail "reread should report ~ web"
 ctl update | grep -q "started web" || fail "update did not restart changed web"
 sleep 1
-grep -q "web-v2" "$root/var/log/web.log" || fail "new command not used"
+settle
+grep -q "web-v2" "$root/var/log/svcman.log" || fail "new command not used"
 
 cat > "$root/etc/svcman/services/newprog.ini" <<'EOF'
 [program:newprog]
@@ -305,7 +309,10 @@ ctl enable flappy >/dev/null || fail "enable flappy"
 ctl enable dying >/dev/null || fail "enable dying"
 ctl start flappy >/dev/null || fail "start flappy"
 ctl start dying >/dev/null 2>&1 || true
-sleep 4
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    ctl status | grep -qE "^dying +FATAL" && break
+    sleep 1
+done
 ctl status | grep -qE "^dying +FATAL" || fail "dying should be FATAL"
 ctl status dying | grep -q "start_failures=2" || fail "dying attempts != 2"
 
@@ -313,6 +320,7 @@ p1=$(ctl pid flappy) || fail "flappy pid"
 [ -n "$p1" ] || fail "flappy not started"
 p2=$(wait_pid_change flappy "$p1") || fail "flappy was not restarted"
 [ "$p1" != "$p2" ] || fail "flappy pid unchanged"
+settle
 grep -q "restarted flappy" "$root/var/log/svcman.log" || fail "no flappy restart log"
 
 # ---------------------------------------------------- K. abstract socket switch

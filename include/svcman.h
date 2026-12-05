@@ -32,6 +32,8 @@
 #include <sys/wait.h>
 #include <sys/resource.h>
 #include <sys/file.h>
+#include <stdint.h>
+#include <poll.h>
 
 #ifndef PREFIX
 #define PREFIX "/usr/local"
@@ -46,6 +48,10 @@
 #define SV_DEFAULT_SOCK   PREFIX "/var/run/svcman.sock"
 #define SV_DEFAULT_PID    PREFIX "/var/run/svcman.pid"
 #define SV_DEFAULT_LOG    PREFIX "/var/log/svcman.log"
+#define SV_DEFAULT_LOG_SOCK PREFIX "/var/run/svcmanlogd.sock"
+#define SV_DEFAULT_LOGD_CONF PREFIX "/etc/svcman/svcmanlogd.conf"
+#define SV_LOCALE_DIR     PREFIX "/share/locale"
+#define SV_DEFAULT_LOGD_DIR  PREFIX "/var/log/svcman"
 #define SV_DEFAULT_PROGDIR PREFIX "/etc/svcman/services"
 #define SV_DEFAULT_WANTS  PREFIX "/etc/svcman/enable-services"
 
@@ -100,11 +106,14 @@ typedef struct program {
     char environment[SV_PATHMAX];
     char user[SV_NAME_MAX];
 
-    char logfile[SV_PATHMAX];
-    long log_maxbytes;          /* 0 = unlimited */
-    int  log_backups;
-    int  log_fd;
-    off_t log_size;
+    char logfile[SV_PATHMAX];   /* legacy: parsed but ignored */
+    int  legacy_logfile;        /* set when the old key was present */
+    int  legacy_warned;
+    long log_maxbytes;          /* legacy */
+    int  log_backups;           /* legacy */
+    int  log_fd;                /* read end of the stdout/stderr pipe */
+    char *linebuf;              /* partial line accumulator */
+    size_t linelen;
 
     char depstr[SV_PATHMAX];    /* working copy for strtok */
     char depsrc[SV_PATHMAX];    /* original depends_on text */
@@ -137,6 +146,8 @@ typedef struct cfg {
     char sockfile[SV_PATHMAX];  /* unix://... or unix_abstract:... */
     int  sock_perm;             /* octal bits applied to the socket file */
     char sock_group[64];        /* group name, empty = leave owner group */
+    char log_socket[SV_PATHMAX];  /* svcmanlogd control socket */
+    char shm_name[128];           /* derived from confpath + uid */
     char pidfile[SV_PATHMAX];
     char logfile[SV_PATHMAX];
     long log_maxbytes;
@@ -146,6 +157,7 @@ typedef struct cfg {
     char enable_dirs[SV_MAX_DIRS][SV_PATHMAX];
     int  nenable_dirs;
     char logdir[SV_PATHMAX];
+    char lang[32];                /* "auto" (default), "zh_CN", "en" */
     long minfds;
     long minprocs;
 
@@ -170,6 +182,88 @@ int   path_join(char *dst, size_t n, const char *a, const char *b);
 const char *errno_hint(int e);
 int   errno_exitcode(int e);
 long  now_sec(void);
+
+/* ---- log ring / shared memory ---------------------------------------- */
+#define SV_SRC_SVCMAN 0
+#define SV_SRC_SYSLOG 1
+
+#define SV_LOG_DIRECT  0   /* shm attached, syslog captured by logd */
+#define SV_LOG_BOOT    1   /* logd not up yet, writing the fallback file */
+#define SV_LOG_DEGRADED 2  /* shm lost, writing the fallback file */
+
+typedef struct sv_ring_hdr {
+    uint32_t magic;
+    uint32_t hdr_size;
+    uint64_t size;          /* payload bytes */
+    uint64_t rec_max;
+    uint64_t generation;
+    uint64_t head;
+    uint64_t tail;
+    uint64_t dropped;
+    uint64_t lost;
+    uint64_t seq;
+} sv_ring_hdr;
+
+typedef struct sv_rec {
+    uint32_t total;     /* padded bytes consumed in the ring */
+    uint32_t len;       /* message bytes */
+    uint64_t seq;
+    int64_t  wall_ms;
+    uint64_t mono_ms;
+    uint32_t pid;
+    uint16_t source;
+    uint16_t level;
+    uint8_t  tag_len;
+    uint8_t  pad[3];
+} sv_rec;
+
+typedef struct sv_rec_view {
+    uint64_t seq;
+    int64_t  wall_ms;
+    uint64_t mono_ms;
+    uint32_t pid;
+    uint16_t source;
+    uint16_t level;
+    const char *tag;
+    const char *msg;
+    size_t tag_len;
+    size_t msg_len;
+} sv_rec_view;
+
+typedef struct sv_ring {
+    void *map;
+    size_t maplen;
+    sv_ring_hdr *hdr;
+    unsigned char *data;
+    int fd;
+    int owned;
+    int is_shm;
+    char name[128];
+} sv_ring;
+
+void ring_shm_name(char *buf, size_t n, const char *confpath);
+int  ring_create_shm(sv_ring *r, const char *name, size_t payload,
+                     char *err, size_t errlen);
+int  ring_open_shm(sv_ring *r, const char *name, char *err, size_t errlen);
+int  ring_init_mem(sv_ring *r, void *mem, size_t payload);
+void ring_close(sv_ring *r);
+void ring_detach(sv_ring *r);
+int  ring_put(sv_ring *r, uint16_t source, uint16_t level, uint32_t pid,
+              const char *tag, const char *msg, size_t msglen, int64_t wall_ms);
+int  ring_next(sv_ring *r, sv_rec_view *out);
+void ring_scan_init(sv_ring *r, uint64_t *cur);
+int  ring_scan_next(sv_ring *r, uint64_t *cur, sv_rec_view *out);
+const char *log_level_name(int level);
+
+/* ---- i18n ------------------------------------------------------------ */
+
+void        sv_i18n_init(const char *pref);
+const char *sv_i18n_lang(void);
+const char *sv_tr(const char *msgid);
+
+#define T(s) sv_tr(s)
+int  log_level_parse(const char *name);
+int64_t now_ms(void);
 
 /* ---- json.c ---------------------------------------------------------- */
 #define JW_MAX_DEPTH 24
@@ -249,6 +343,8 @@ int graph_start_all_enabled(cfg *c, char *out, size_t outlen);
 int  proc_start(cfg *c, program *p, char *err, size_t errlen);
 int  proc_stop(cfg *c, program *p, char *err, size_t errlen);
 void proc_poll(cfg *c);
+void proc_drain(cfg *c);
+void proc_note(cfg *c, program *p, const char *fmt, ...);
 int  proc_start_tree(cfg *c, program *root, char *out, size_t outlen,
                      char *err, size_t errlen);
 int  proc_stop_tree(cfg *c, program *root, char *out, size_t outlen,
@@ -266,6 +362,16 @@ void dlog(cfg *c, const char *fmt, ...);
 /* ---- ctl.c ----------------------------------------------------------- */
 extern int sv_shutdown_request;
 int ctl_dispatch(cfg *c, const char *line, char *resp, size_t resplen);
+
+/* ---- log.c ------------------------------------------------------------ */
+void sv_log_init(cfg *c);
+void sv_log_tick(cfg *c);
+void sv_log_close(void);
+int  sv_log_state(void);
+void sv_log_line(cfg *c, uint16_t source, int level, const char *tag,
+                 const char *msg, size_t len);
+void log_rotate_now(const char *path, int backups);
+int  logcat_run(const char *sock_desc, int argc, char **argv);
 
 /* ---- cmd_enable.c ---------------------------------------------------- */
 int cmd_enable(cfg *c, const char *name, char *out, size_t outlen,

@@ -84,7 +84,9 @@ set(COMMON_SRC
   src/graph.c
   src/proc.c
   src/log.c
+  src/ring.c
   src/cmd_enable.c
+  src/i18n.c
   src/json.c)
 
 set(SVCMAN_DEFS
@@ -110,6 +112,7 @@ target_link_libraries(svcman PRIVATE ${EV_LIBS} ${INI_LIBS})
 
 add_executable(svcmanctl
   src/ctl_main.c
+  src/logcat.c
   ${COMMON_SRC}
   ${INI_SRC})
 target_include_directories(svcmanctl PRIVATE
@@ -119,8 +122,23 @@ target_include_directories(svcmanctl PRIVATE
 target_compile_definitions(svcmanctl PRIVATE ${SVCMAN_DEFS})
 target_link_libraries(svcmanctl PRIVATE ${INI_LIBS})
 
-install(TARGETS svcman svcmanctl RUNTIME DESTINATION bin)
-install(FILES etc/svcman.conf DESTINATION etc/svcman)
+add_executable(svcmanlogd
+  src/logd.c
+  src/log.c
+  src/ring.c
+  src/util.c
+  src/sockaddr.c
+  src/i18n.c
+  ${INI_SRC})
+target_include_directories(svcmanlogd PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/inih"
+  ${INIH_INCLUDE_DIR})
+target_compile_definitions(svcmanlogd PRIVATE ${SVCMAN_DEFS})
+target_link_libraries(svcmanlogd PRIVATE ${INI_LIBS})
+
+install(TARGETS svcman svcmanctl svcmanlogd RUNTIME DESTINATION bin)
+install(FILES etc/svcman.conf etc/svcmanlogd.conf DESTINATION etc/svcman)
 install(CODE "
   foreach(d services enable-services)
     file(MAKE_DIRECTORY \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/etc/svcman/\${d}\")
@@ -131,5 +149,10 @@ install(FILES
   examples/web.ini
   DESTINATION share/svcman/examples)
 install(FILES README.md DESTINATION share/doc/svcman)
+install(FILES po/zh_CN.po DESTINATION share/locale/zh_CN/LC_MESSAGES
+  RENAME svcman.po)
+install(FILES po/en.po DESTINATION share/locale/en/LC_MESSAGES
+  RENAME svcman.po)
+install(FILES po/svcman.pot DESTINATION share/locale)
 
 message(STATUS "svcman: eventcore=${EV_NAME}, ini=${INI_NAME}, prefix=${CMAKE_INSTALL_PREFIX}")

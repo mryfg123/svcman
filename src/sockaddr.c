@@ -20,7 +20,7 @@ int sock_parse(const char *desc, struct sockaddr_un *sa, size_t *salen,
     *is_abstract = 0;
 
     if (!desc || !*desc) {
-        snprintf(err, errlen, "empty socket descriptor");
+        snprintf(err, errlen, T("empty socket descriptor"));
         return -1;
     }
 
@@ -29,13 +29,13 @@ int sock_parse(const char *desc, struct sockaddr_un *sa, size_t *salen,
         name += 14;
         *is_abstract = 1;
         if (!*name) {
-            snprintf(err, errlen, "empty abstract socket name");
+            snprintf(err, errlen, T("empty abstract socket name"));
             return -1;
         }
         name_len = strlen(name);
         if (name_len + 1 > sizeof sa->sun_path) {
             snprintf(err, errlen,
-                     "abstract socket name too long (%zu > %zu)",
+                     T("abstract socket name too long (%zu > %zu)"),
                      name_len, sizeof sa->sun_path - 1);
             return -1;
         }
@@ -52,12 +52,12 @@ int sock_parse(const char *desc, struct sockaddr_un *sa, size_t *salen,
         name += 5;
 
     if (!*name) {
-        snprintf(err, errlen, "empty socket path");
+        snprintf(err, errlen, T("empty socket path"));
         return -1;
     }
     name_len = strlen(name);
     if (name_len >= sizeof sa->sun_path) {
-        snprintf(err, errlen, "socket path too long (%zu > %zu)",
+        snprintf(err, errlen, T("socket path too long (%zu > %zu)"),
                  name_len, sizeof sa->sun_path - 1);
         return -1;
     }
@@ -77,18 +77,18 @@ int sv_sock_meta(const char *path, int perm, const char *group,
     struct group *gr = NULL;
 
     if (perm >= 0 && chmod(path, (mode_t)perm) != 0) {
-        snprintf(err, errlen, "chmod %s to %04o: %s", path, perm,
+        snprintf(err, errlen, T("chmod %s to %04o: %s"), path, perm,
                  errno_hint(errno));
         return -1;
     }
     if (group && *group) {
         gr = getgrnam(group);
         if (!gr) {
-            snprintf(err, errlen, "unknown group '%s'", group);
+            snprintf(err, errlen, T("unknown group '%s'"), group);
             return -1;
         }
         if (chown(path, (uid_t)-1, gr->gr_gid) != 0) {
-            snprintf(err, errlen, "chgrp %s to '%s': %s", path, group,
+            snprintf(err, errlen, T("chgrp %s to '%s': %s"), path, group,
                      errno_hint(errno));
             return -1;
         }

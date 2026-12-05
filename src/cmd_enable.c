@@ -18,16 +18,17 @@ static int link_dst_at(const char *dir, const char *name, char *dst, size_t n)
 }
 
 /*
- * Links are created in the first enable directory that actually exists, so a
- * config that points somewhere else still works when the compiled default
- * directory was never installed.
+ * Lookups scan every enable directory, but new links go to the last one that
+ * exists: the compiled default comes first in the list and an explicitly
+ * configured directory is appended, so "what the operator configured" wins
+ * without losing the default when it is not installed.
  */
 static const char *pick_enable_dir(cfg *c)
 {
     struct stat st;
     int d;
 
-    for (d = 0; d < c->nenable_dirs; d++)
+    for (d = c->nenable_dirs - 1; d >= 0; d--)
         if (stat(c->enable_dirs[d], &st) == 0 && S_ISDIR(st.st_mode))
             return c->enable_dirs[d];
     return NULL;
@@ -49,23 +50,23 @@ static int make_link(cfg *c, program *p, char *err, size_t errlen)
 
     dir = pick_enable_dir(c);
     if (!dir) {
-        snprintf(err, errlen, "%s: no such enable directory (tried %s)",
+        snprintf(err, errlen, T("%s: no such enable directory (tried %s)"),
                  errno_hint(ENOENT), c->enable_dirs[0]);
         return -errno_exitcode(ENOENT);
     }
     if (link_dst_at(dir, p->name, dst, sizeof dst) != 0) {
-        snprintf(err, errlen, "%s: enable path too long", p->name);
+        snprintf(err, errlen, T("%s: enable path too long"), p->name);
         return -SV_EX_CONFIG;
     }
     if (lstat(dst, &st) == 0)
         return 0;                       /* already enabled */
 
-    snprintf(rel, sizeof rel, "../%s.ini", p->name);
+    snprintf(rel, sizeof rel, T("../%s.ini"), p->name);
     if (strlen(dir) + strlen(p->name) + 32 >= sizeof tmp) {
-        snprintf(err, errlen, "%s: enable path too long", p->name);
+        snprintf(err, errlen, T("%s: enable path too long"), p->name);
         return -SV_EX_CONFIG;
     }
-    snprintf(tmp, sizeof tmp, "%s/.%s.ini.tmp.%d", dir, p->name, (int)getpid());
+    snprintf(tmp, sizeof tmp, T("%s/.%s.ini.tmp.%d"), dir, p->name, (int)getpid());
     unlink(tmp);
 
     if (symlink(rel, tmp) != 0)
@@ -97,11 +98,11 @@ int cmd_enable(cfg *c, const char *name, char *out, size_t outlen,
     size_t used = 0;
 
     if (!p) {
-        snprintf(err, errlen, "unknown program: %s", name);
+        snprintf(err, errlen, T("unknown program: %s"), name);
         return SV_EX_CONFIG;
     }
     if (p->is_static) {
-        snprintf(out, outlen, "%s: inline section, always enabled\n", name);
+        snprintf(out, outlen, T("%s: inline section, always enabled\n"), name);
         return SV_EX_OK;
     }
     n = graph_collect_start(c, p, order, SV_MAX_PROGS, err, errlen);
@@ -109,7 +110,7 @@ int cmd_enable(cfg *c, const char *name, char *out, size_t outlen,
         return SV_EX_CONFIG;
 
     if (outlen)
-        used += (size_t)snprintf(out, outlen, "enable:");
+        used += (size_t)snprintf(out, outlen, T("enable:"));
     for (i = 0; i < n; i++) {
         if (order[i]->enabled || order[i]->is_static) {
             if (outlen && used < outlen)
@@ -131,7 +132,7 @@ int cmd_enable(cfg *c, const char *name, char *out, size_t outlen,
                 created[k]->enabled = 0;
             }
             snprintf(err + strlen(err), errlen - strlen(err),
-                     "; rolled back %d link(s)", ncreated);
+                     T("; rolled back %d link(s)"), ncreated);
             return -rc;
         }
         order[i]->enabled = 1;
@@ -158,7 +159,7 @@ int cmd_disable_warn(cfg *c, const char *name, char *warn, size_t warnlen)
         if (!deps[i]->enabled || deps[i]->is_static)
             continue;
         used += (size_t)snprintf(warn + used, warnlen - used,
-                                 "  %s depends on %s\n", deps[i]->name, name);
+                                 T("  %s depends on %s\n"), deps[i]->name, name);
         count++;
         if (used >= warnlen)
             break;
@@ -175,12 +176,12 @@ int cmd_disable(cfg *c, const char *name, char *out, size_t outlen,
     int d, removed = 0;
 
     if (!p) {
-        snprintf(err, errlen, "unknown program: %s", name);
+        snprintf(err, errlen, T("unknown program: %s"), name);
         return SV_EX_CONFIG;
     }
     if (p->is_static) {
         snprintf(err, errlen,
-                 "cannot disable inline program '%s'; move it to %s/%s.ini",
+                 T("cannot disable inline program '%s'; move it to %s/%s.ini"),
                  name, c->program_dirs[0], name);
         return SV_EX_CONFIG;
     }
@@ -194,15 +195,15 @@ int cmd_disable(cfg *c, const char *name, char *out, size_t outlen,
         }
         if (unlink(dst) != 0) {
             int e = errno;
-            snprintf(err, errlen, "%s: unlink: %s", errno_hint(e), dst);
+            snprintf(err, errlen, T("%s: unlink: %s"), errno_hint(e), dst);
             return errno_exitcode(e);
         }
         removed++;
     }
     p->enabled = 0;
     if (removed == 0)
-        snprintf(out, outlen, "%s: already disabled\n", name);
+        snprintf(out, outlen, T("%s: already disabled\n"), name);
     else
-        snprintf(out, outlen, "%s: disabled\n", name);
+        snprintf(out, outlen, T("%s: disabled\n"), name);
     return SV_EX_OK;
 }

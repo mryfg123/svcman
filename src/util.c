@@ -4,7 +4,7 @@ void *xmalloc(size_t n)
 {
     void *p = malloc(n ? n : 1);
     if (!p) {
-        fprintf(stderr, "out of memory\n");
+        fprintf(stderr, T("out of memory\n"));
         exit(SV_EX_USAGE);
     }
     return p;
@@ -14,7 +14,7 @@ void *xcalloc(size_t n, size_t m)
 {
     void *p = calloc(n ? n : 1, m ? m : 1);
     if (!p) {
-        fprintf(stderr, "out of memory\n");
+        fprintf(stderr, T("out of memory\n"));
         exit(SV_EX_USAGE);
     }
     return p;
@@ -206,23 +206,23 @@ const char *errno_hint(int e)
     switch (e) {
     case EACCES:
     case EPERM:
-        return "permission denied";
+        return T("permission denied");
     case EROFS:
-        return "read-only file system";
+        return T("read-only file system");
     case EOPNOTSUPP:
 #if defined(ENOTSUP) && ENOTSUP != EOPNOTSUPP
     case ENOTSUP:
 #endif
     case ENOSYS:
-        return "filesystem does not support symlinks";
+        return T("filesystem does not support symlinks");
     case ENAMETOOLONG:
-        return "path too long";
+        return T("path too long");
     case ENOENT:
-        return "no such file or directory";
+        return T("no such file or directory");
     case EEXIST:
-        return "already exists";
+        return T("already exists");
     case ENOSPC:
-        return "no space left on device";
+        return T("no space left on device");
     default:
         return strerror(e);
     }

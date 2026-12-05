@@ -116,63 +116,165 @@ static void child_setup(program *p, int logfd, int errfd)
     child_fail(errfd, errno);
 }
 
+#define SV_LINE_MAX 4096
+
+void proc_note(cfg *c, program *p, const char *fmt, ...)
+{
+    char buf[SV_LINE_MAX];
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, T(fmt), ap);
+    va_end(ap);
+    sv_log_line(c, SV_SRC_SVCMAN, 6, p->name, buf, strlen(buf));
+}
+
+/* a line longer than the buffer is emitted in chunks, kept printable */
+static long g_dbg_bytes, g_dbg_lines;
+
+static void emit_line(cfg *c, program *p, const char *buf, size_t len)
+{
+    size_t i, printable = 0;
+
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+        len--;
+    if (len == 0)
+        return;
+    for (i = 0; i < len; i++)
+        if ((unsigned char)buf[i] >= 0x20 || buf[i] == '\t')
+            printable++;
+    if (printable * 2 < len)
+        return;                     /* binary garbage: drop the line */
+    g_dbg_lines++;
+    sv_log_line(c, SV_SRC_SVCMAN, 6, p->name, buf, len);
+}
+
+/* 200ms tick: drain every child pipe down to EAGAIN, never block */
+void proc_drain(cfg *c)
+{
+    int i;
+
+    for (i = 0; i < c->nprogs; i++) {
+        program *p = &c->progs[i];
+        char buf[4096];
+        ssize_t n;
+
+        if (p->log_fd < 0)
+            continue;
+        if (!p->linebuf) {
+            p->linebuf = xmalloc(SV_LINE_MAX);
+            p->linelen = 0;
+        }
+        while ((n = read(p->log_fd, buf, sizeof buf)) > 0) {
+            ssize_t k;
+            g_dbg_bytes += n;
+
+            for (k = 0; k < n; k++) {
+                if (buf[k] == '\n') {
+                    emit_line(c, p, p->linebuf, p->linelen);
+                    p->linelen = 0;
+                    continue;
+                }
+                if (p->linelen >= SV_LINE_MAX - 1) {
+                    emit_line(c, p, p->linebuf, p->linelen);
+                    p->linelen = 0;
+                }
+                p->linebuf[p->linelen++] = buf[k];
+            }
+        }
+        if (getenv("SVCMAN_LOG_DEBUG"))
+            fprintf(stderr, T("dbg drain %s: bytes=%ld lines=%ld linelen=%zu n=%zd\n"),
+                    p->name, g_dbg_bytes, g_dbg_lines, p->linelen, n);
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+            n = 0;
+        if (n == 0) {               /* EOF: child gone, no more writers */
+            if (p->linelen)
+                emit_line(c, p, p->linebuf, p->linelen);
+            p->linelen = 0;
+            close(p->log_fd);
+            p->log_fd = -1;
+        }
+    }
+}
+
 int sv_runtime_active = 0;
 
 int proc_start(cfg *c, program *p, char *err, size_t errlen)
 {
     int fds[2];
+    int lp[2];
     int child_err = 0;
     ssize_t got;
     pid_t pid;
 
     if (p->pid > 0) {
-        snprintf(err, errlen, "%s: already running (pid %d)", p->name, (int)p->pid);
+        snprintf(err, errlen, T("%s: already running (pid %d)"), p->name, (int)p->pid);
         return 1;
     }
-    if (log_open(p) != 0) {
-        snprintf(err, errlen, "%s: cannot open logfile %s: %s",
-                 p->name, p->logfile, errno_hint(errno));
+    if (pipe(lp) != 0) {
+        snprintf(err, errlen, T("%s: pipe: %s"), p->name, strerror(errno));
         return -1;
     }
+    fcntl(lp[1], F_SETFD, FD_CLOEXEC);
+    {
+        int fl = fcntl(lp[0], F_GETFL, 0);
+        if (fl >= 0)
+            fcntl(lp[0], F_SETFL, fl | O_NONBLOCK);
+    }
     if (pipe(fds) != 0) {
-        snprintf(err, errlen, "%s: pipe: %s", p->name, strerror(errno));
+        snprintf(err, errlen, T("%s: pipe: %s"), p->name, strerror(errno));
+        close(lp[0]);
+        close(lp[1]);
         return -1;
     }
     fcntl(fds[1], F_SETFD, FD_CLOEXEC);
 
     pid = fork();
     if (pid < 0) {
-        snprintf(err, errlen, "%s: fork: %s", p->name, strerror(errno));
+        snprintf(err, errlen, T("%s: fork: %s"), p->name, strerror(errno));
         close(fds[0]);
         close(fds[1]);
+        close(lp[0]);
+        close(lp[1]);
         return -1;
     }
     if (pid == 0) {
         close(fds[0]);
-        child_setup(p, p->log_fd, fds[1]);
+        close(lp[0]);
+        child_setup(p, lp[1], fds[1]);
         _exit(127);
     }
 
     close(fds[1]);
+    close(lp[1]);
     got = read(fds[0], &child_err, sizeof child_err);
     close(fds[0]);
     if (got == (ssize_t)sizeof child_err) {
         int st;
+        close(lp[0]);
         waitpid(pid, &st, 0);
         p->start_attempts++;
         p->state = ST_FATAL;
-        snprintf(err, errlen, "%s: exec failed: %s", p->name, errno_hint(child_err));
+        snprintf(err, errlen, T("%s: exec failed: %s"), p->name, errno_hint(child_err));
         return -1;
     }
 
+    if (p->log_fd >= 0)
+        close(p->log_fd);
+    p->log_fd = lp[0];
+    p->linelen = 0;
+    if (p->legacy_logfile && !p->legacy_warned) {
+        p->legacy_warned = 1;
+        dlog(c, T("%s: logfile ignored, logs go to svcmanlogd"), p->name);
+    }
     p->pid = pid;
     p->state = ST_STARTING;
     p->launched_at = now_sec();
     p->started_at = p->launched_at;
     p->exit_status = 0;
     p->start_attempts++;
-    dlog(c, "started %s (pid %d): %s", p->name, (int)pid, p->command);
-    log_write(p, "[svcman] started pid=%d cmd=%s\n", (int)pid, p->command);
+    dlog(c, T("started %s (pid %d): %s"), p->name, (int)pid, p->command);
+    proc_note(c, p, "started pid=%d cmd=%s", (int)pid, p->command);
     return 0;
 }
 
@@ -185,7 +287,7 @@ int proc_stop(cfg *c, program *p, char *err, size_t errlen)
         p->state = ST_STOPPED;
         return 0;
     }
-    dlog(c, "stopping %s (pid %d) with SIG%s", p->name, (int)p->pid,
+    dlog(c, T("stopping %s (pid %d) with SIG%s"), p->name, (int)p->pid,
          signal_name(p->stopsignal));
 
     if (kill(-p->pid, p->stopsignal) != 0 && kill(p->pid, p->stopsignal) != 0) {
@@ -196,7 +298,7 @@ int proc_stop(cfg *c, program *p, char *err, size_t errlen)
             p->restart_at = 0;
             return 0;
         }
-        snprintf(err, errlen, "%s: kill: %s", p->name,
+        snprintf(err, errlen, T("%s: kill: %s"), p->name,
                  errno_hint(errno));
         return -1;
     }
@@ -208,13 +310,13 @@ int proc_stop(cfg *c, program *p, char *err, size_t errlen)
             p->state = ST_STOPPED;
             p->restart_at = 0;
             p->exit_status = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-            log_write(p, "[svcman] stopped status=%d\n", p->exit_status);
+            proc_note(c, p, "stopped status=%d", p->exit_status);
             return 0;
         }
         usleep(100000);
     }
 
-    dlog(c, "%s did not exit within %ds, sending SIGKILL",
+    dlog(c, T("%s did not exit within %ds, sending SIGKILL"),
          p->name, p->stopwaitsecs);
     kill(-p->pid, SIGKILL);
     kill(p->pid, SIGKILL);
@@ -224,12 +326,12 @@ int proc_stop(cfg *c, program *p, char *err, size_t errlen)
             p->state = ST_STOPPED;
             p->restart_at = 0;
             p->exit_status = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-            log_write(p, "[svcman] killed after timeout\n");
+            proc_note(c, p, "killed after timeout");
             return 0;
         }
         usleep(100000);
     }
-    snprintf(err, errlen, "%s: child did not reap after SIGKILL", p->name);
+    snprintf(err, errlen, T("%s: child did not reap after SIGKILL"), p->name);
     return -1;
 }
 
@@ -261,14 +363,14 @@ int proc_start_tree(cfg *c, program *root, char *out, size_t outlen,
             p->state = (p == root) ? ST_DEP_FAIL : ST_FATAL;
             snprintf(err, errlen, "%s", sub);
             if (p != root)
-                snprintf(err, errlen, "dependency %s failed to start: %s",
+                snprintf(err, errlen, T("dependency %s failed to start: %s"),
                          p->name, sub);
             return -1;
         }
         if (outlen) {
             len = (int)strlen(out);
             if (len < (int)outlen)
-                snprintf(out + len, outlen - (size_t)len, "started %s (pid %d)\n",
+                snprintf(out + len, outlen - (size_t)len, T("started %s (pid %d)\n"),
                          p->name, (int)p->pid);
         }
     }
@@ -304,7 +406,7 @@ int proc_stop_tree(cfg *c, program *root, char *out, size_t outlen,
         if (outlen) {
             len = (int)strlen(out);
             if (len < (int)outlen)
-                snprintf(out + len, outlen - (size_t)len, "stopped %s\n", p->name);
+                snprintf(out + len, outlen - (size_t)len, T("stopped %s\n"), p->name);
         }
     }
     return 0;
@@ -317,10 +419,10 @@ static void schedule_restart(cfg *c, program *p, long now)
     if (p->backoff_delay > 30)
         p->backoff_delay = 30;
     p->restart_at = now + p->backoff_delay;
-    snprintf(p->err, sizeof p->err, "exited with status %d", p->exit_status);
-    dlog(c, "%s exited with status %d, restarting in %ds",
+    snprintf(p->err, sizeof p->err, T("exited with status %d"), p->exit_status);
+    dlog(c, T("%s exited with status %d, restarting in %ds"),
          p->name, p->exit_status, p->backoff_delay);
-    log_write(p, "[svcman] unexpected exit status=%d, restart in %ds\n",
+    proc_note(c, p, "unexpected exit status=%d, restart in %ds",
               p->exit_status, p->backoff_delay);
 }
 
@@ -359,13 +461,14 @@ void proc_poll(cfg *c)
 
         prev = p->state;
         p->pid = 0;
+        proc_drain(c);
         p->exit_status = WIFEXITED(st) ? WEXITSTATUS(st)
                         : WIFSIGNALED(st) ? -WTERMSIG(st) : -1;
 
         if (p->exit_status == 0) {         /* clean exit: never restarted */
             p->state = ST_STOPPED;
-            snprintf(p->err, sizeof p->err, "exited (status 0)");
-            log_write(p, "[svcman] exited status=0\n");
+            snprintf(p->err, sizeof p->err, T("exited (status 0)"));
+            proc_note(c, p, "exited status=0");
             continue;
         }
         if (prev == ST_RUNNING && p->autorestart && sv_runtime_active) {
@@ -382,32 +485,32 @@ void proc_poll(cfg *c)
                     p->backoff_delay = 30;
                 p->restart_at = now + p->backoff_delay;
                 snprintf(p->err, sizeof p->err,
-                         "exited during startup (attempt %d/%d)",
+                         T("exited during startup (attempt %d/%d)"),
                          p->start_failures, p->startretries + 1);
-                dlog(c, "%s died during startup (attempt %d/%d, status %d), "
-                     "retry in %ds", p->name, p->start_failures,
+                dlog(c, T("%s died during startup (attempt %d/%d, status %d), "
+                     "retry in %ds"), p->name, p->start_failures,
                      p->startretries + 1, p->exit_status, p->backoff_delay);
-                log_write(p, "[svcman] startup attempt %d/%d failed status=%d, "
-                          "retry in %ds\n", p->start_failures,
+                proc_note(c, p, "startup attempt %d/%d failed status=%d, "
+                          "retry in %ds", p->start_failures,
                           p->startretries + 1, p->exit_status, p->backoff_delay);
                 continue;
             }
             p->state = ST_FATAL;
             snprintf(p->err, sizeof p->err,
-                     "exited during startup (attempt %d/%d)",
+                     T("exited during startup (attempt %d/%d)"),
                      p->start_failures, p->startretries + 1);
-            dlog(c, "%s gave up after %d startup attempt(s), status=%d",
+            dlog(c, T("%s gave up after %d startup attempt(s), status=%d"),
                  p->name, p->start_failures, p->exit_status);
-            log_write(p, "[svcman] startup failed permanently after %d attempt(s)\n",
+            proc_note(c, p, "startup failed permanently after %d attempt(s)",
                       p->start_failures);
             continue;
         }
         p->state = ST_FATAL;
-        snprintf(p->err, sizeof p->err, "exited unexpectedly (status %d)",
+        snprintf(p->err, sizeof p->err, T("exited unexpectedly (status %d)"),
                  p->exit_status);
-        dlog(c, "%s exited unexpectedly, status=%d, autorestart=%s",
+        dlog(c, T("%s exited unexpectedly, status=%d, autorestart=%s"),
              p->name, p->exit_status, p->autorestart ? "yes" : "no");
-        log_write(p, "[svcman] exited unexpectedly status=%d\n", p->exit_status);
+        proc_note(c, p, "exited unexpectedly status=%d", p->exit_status);
     }
 
     if (!sv_runtime_active)
@@ -426,15 +529,15 @@ void proc_poll(cfg *c)
             continue;
         p->restart_at = 0;
         if (proc_start(c, p, err, sizeof err) == 0) {
-            dlog(c, "restarted %s (pid %d)", p->name, (int)p->pid);
-            log_write(p, "[svcman] restarted pid=%d\n", (int)p->pid);
+            dlog(c, T("restarted %s (pid %d)"), p->name, (int)p->pid);
+            proc_note(c, p, "restarted pid=%d", (int)p->pid);
         } else {
             p->state = ST_BACKOFF;
             p->backoff_delay = p->backoff_delay ? p->backoff_delay * 2 : 1;
             if (p->backoff_delay > 30)
                 p->backoff_delay = 30;
             p->restart_at = now + p->backoff_delay;
-            dlog(c, "restart of %s failed: %s", p->name, err);
+            dlog(c, T("restart of %s failed: %s"), p->name, err);
         }
     }
 }

@@ -22,7 +22,7 @@ static int dfs_cycle(cfg *c, int idx, int *color, int *path, int depth,
         int di = idx_of(c, p->deps[i]);
 
         if (di < 0) {
-            snprintf(err, errlen, "%s: depends on unknown program '%s'",
+            snprintf(err, errlen, T("%s: depends on unknown program '%s'"),
                      p->name, p->deps[i]);
             return -1;
         }
@@ -36,7 +36,7 @@ static int dfs_cycle(cfg *c, int idx, int *color, int *path, int depth,
             }
             strncat(chain, c->progs[di].name,
                     sizeof chain - strlen(chain) - 1);
-            snprintf(err, errlen, "dependency cycle: %s", chain);
+            snprintf(err, errlen, T("dependency cycle: %s"), chain);
             return -1;
         }
         if (color[di] == 0 &&
@@ -76,7 +76,7 @@ static int collect_dfs(cfg *c, int idx, int *visited, program **out,
     for (i = 0; i < p->ndeps; i++) {
         int di = idx_of(c, p->deps[i]);
         if (di < 0) {
-            snprintf(err, errlen, "%s: depends on unknown program '%s'",
+            snprintf(err, errlen, T("%s: depends on unknown program '%s'"),
                      p->name, p->deps[i]);
             return -1;
         }
@@ -85,7 +85,7 @@ static int collect_dfs(cfg *c, int idx, int *visited, program **out,
             return -1;
     }
     if (count >= max) {
-        snprintf(err, errlen, "dependency graph too large");
+        snprintf(err, errlen, T("dependency graph too large"));
         return -1;
     }
     out[count++] = p;      /* dependencies first, then self */
@@ -102,7 +102,7 @@ int graph_collect_start(cfg *c, program *root, program **out, int max,
         visited[i] = 0;
     idx = (int)(root - c->progs);
     if (idx < 0 || idx >= c->nprogs) {
-        snprintf(err, errlen, "internal: program out of range");
+        snprintf(err, errlen, T("internal: program out of range"));
         return -1;
     }
     return collect_dfs(c, idx, visited, out, 0, max, err, errlen);
@@ -156,7 +156,7 @@ int graph_start_all_enabled(cfg *c, char *out, size_t outlen)
         if (proc_start_tree(c, p, line, sizeof line, err, sizeof err) != 0) {
             snprintf(p->err, sizeof p->err, "%s", err);
             p->state = ST_DEP_FAIL;
-            dlog(c, "autostart %s failed: %s", p->name, err);
+            dlog(c, T("autostart %s failed: %s"), p->name, err);
             if (outlen) {
                 snprintf(out + strlen(out), outlen - strlen(out),
                          "%s: %s\n", p->name, err);

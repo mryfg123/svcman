@@ -21,7 +21,7 @@ static size_t ap(char *resp, size_t cap, size_t used, const char *fmt, ...)
 
 static size_t err_resp(char *resp, size_t cap, int code, const char *msg)
 {
-    return (size_t)snprintf(resp, cap, "ERROR %d %s\n", code, msg);
+    return (size_t)snprintf(resp, cap, T("ERROR %d %s\n"), code, msg);
 }
 
 static program *lookup(cfg *c, const char *name, char *resp, size_t cap)
@@ -30,7 +30,7 @@ static program *lookup(cfg *c, const char *name, char *resp, size_t cap)
 
     if (!p) {
         char msg[128];
-        snprintf(msg, sizeof msg, "unknown program: %s", name);
+        snprintf(msg, sizeof msg, T("unknown program: %s"), name);
         err_resp(resp, cap, SV_EX_CONFIG, msg);
     }
     return p;
@@ -71,14 +71,11 @@ static void fmt_uptime(const program *p, char *buf, size_t n)
 static int prog_equal(const program *a, const program *b)
 {
     return strcmp(a->command, b->command) == 0 &&
-           strcmp(a->logfile, b->logfile) == 0 &&
            strcmp(a->environment, b->environment) == 0 &&
            strcmp(a->user, b->user) == 0 &&
            strcmp(a->depsrc, b->depsrc) == 0 &&
            a->stopsignal == b->stopsignal &&
            a->stopwaitsecs == b->stopwaitsecs &&
-           a->log_maxbytes == b->log_maxbytes &&
-           a->log_backups == b->log_backups &&
            a->autorestart == b->autorestart &&
            a->startsecs == b->startsecs &&
            a->startretries == b->startretries;
@@ -99,18 +96,22 @@ static int cmd_status(cfg *c, int argc, char **argv,
         used = ap(resp, cap, 0,
                   "OK\nname=%s\nstate=%s\nenabled=%s\npid=%d\nuptime=%s\n"
                   "depends_on=%s\nstartsecs=%d\nstartretries=%d\n"
-                  "start_failures=%d\ncommand=%s\nlogfile=%s\n",
-                  p->name, state_name(p->state), p->enabled ? "yes" : "no",
+                  "start_failures=%d\ncommand=%s\nlogs=svcmanlogd\nlog_state=%s\n",
+                  p->name, T(state_name(p->state)), p->enabled ? T("yes") : T("no"),
                   (int)p->pid, up, d, p->startsecs, p->startretries,
-                  p->start_failures, p->command, p->logfile);
+                  p->start_failures, p->command,
+                  sv_log_state() == SV_LOG_DIRECT ? T("direct") :
+                  sv_log_state() == SV_LOG_BOOT ? T("bootstrap") :
+                  T("degraded"));
         if (p->err[0])
             used = ap(resp, cap, used, "error=%s\n", p->err);
         return 0;
     }
 
     used = ap(resp, cap, used,
-              "OK\n%-16s %-10s %-8s %-7s %-9s %s\n",
-              "NAME", "STATE", "ENABLED", "PID", "UPTIME", "DEPENDS");
+              T("OK\n%-16s %-10s %-8s %-7s %-9s %s\n"),
+              T("NAME"), T("STATE"), T("ENABLED"), T("PID"), T("UPTIME"),
+              T("DEPENDS"));
     for (int i = 0; i < c->nprogs; i++) {
         program *p = &c->progs[i];
         char d[512], up[32];
@@ -118,11 +119,11 @@ static int cmd_status(cfg *c, int argc, char **argv,
         fmt_uptime(p, up, sizeof up);
         if (p->pid > 0)
             used = ap(resp, cap, used, "%-16s %-10s %-8s %-7d %-9s %s\n",
-                      p->name, state_name(p->state), p->enabled ? "yes" : "no",
+                      p->name, T(state_name(p->state)), p->enabled ? T("yes") : T("no"),
                       (int)p->pid, up, d);
         else
             used = ap(resp, cap, used, "%-16s %-10s %-8s %-7s %-9s %s\n",
-                      p->name, state_name(p->state), p->enabled ? "yes" : "no",
+                      p->name, T(state_name(p->state)), p->enabled ? T("yes") : T("no"),
                       "-", "-", d);
     }
     return 0;
@@ -164,7 +165,10 @@ static void json_program(jsonw *w, const program *p)
     jw_key(w, "stopwaitsecs");    jw_int(w, p->stopwaitsecs);
     jw_key(w, "autorestart");     jw_bool(w, p->autorestart);
     jw_key(w, "command");         jw_str(w, p->command);
-    jw_key(w, "logfile");         jw_str(w, p->logfile);
+    jw_key(w, "log_target");      jw_str(w, "svcmanlogd");
+    jw_key(w, "log_state");
+    jw_str(w, sv_log_state() == SV_LOG_DIRECT ? "direct" :
+              sv_log_state() == SV_LOG_BOOT ? "bootstrap" : "degraded");
     jw_key(w, "error");
     if (p->err[0])
         jw_str(w, p->err);
@@ -240,7 +244,7 @@ static int cmd_stop(cfg *c, const char *name, char *resp, size_t cap)
     if (proc_stop_tree(c, p, out, sizeof out, err, sizeof err) != 0)
         return (int)err_resp(resp, cap, SV_EX_CONFIG, err);
     if (!out[0])
-        snprintf(out, sizeof out, "%s: already stopped\n", p->name);
+        snprintf(out, sizeof out, T("%s: already stopped\n"), p->name);
     return (int)ap(resp, cap, (size_t)snprintf(resp, cap, "OK\n"), "%s", out);
 }
 
@@ -270,7 +274,7 @@ static int cmd_pid(cfg *c, const char *name, char *resp, size_t cap)
     if (!p)
         return -1;
     if (p->pid <= 0) {
-        snprintf(msg, sizeof msg, "service not running: %s", name);
+        snprintf(msg, sizeof msg, T("service not running: %s"), name);
         return (int)err_resp(resp, cap, SV_EX_NOT_RUNNING, msg);
     }
     return (int)snprintf(resp, cap, "OK %d\n", (int)p->pid);
@@ -319,7 +323,6 @@ static void prog_take_over(program *dst, const program *src)
     tmp.pid = 0;
     tmp.state = ST_STOPPED;
     tmp.log_fd = -1;
-    tmp.log_size = 0;
     tmp.start_attempts = 0;
     tmp.backoff_delay = 0;
     tmp.start_failures = 0;
@@ -425,7 +428,7 @@ static int cmd_reload(cfg *c, char *resp, size_t cap)
             c->progs[i].enabled = np->enabled;
     }
     free(neu);
-    used = (size_t)snprintf(resp, cap, "OK\nenabled state reloaded\n");
+    used = (size_t)snprintf(resp, cap, T("OK\nenabled state reloaded\n"));
     return (int)used;
 }
 
@@ -518,15 +521,15 @@ int ctl_dispatch(cfg *c, const char *line, char *resp, size_t resplen)
     }
     if (strcmp(argv[0], "shutdown") == 0) {
         sv_shutdown_request = 1;
-        return (int)snprintf(resp, resplen, "OK\nshutting down\n");
+        return (int)snprintf(resp, resplen, T("OK\nshutting down\n"));
     }
     if (strcmp(argv[0], "ping") == 0)
-        return (int)snprintf(resp, resplen, "OK\npong\n");
+        return (int)snprintf(resp, resplen, T("OK\npong\n"));
     if (strcmp(argv[0], "help") == 0) {
         return (int)snprintf(resp, resplen,
-            "OK\ncommands: status [name] | start <name> | stop <name> | "
+            T("OK\ncommands: status [name] | start <name> | stop <name> | "
             "restart <name> | pid [name] | reread | update | reload | "
-            "enable <name> | disable <name> [yes] | ping | shutdown\n");
+            "enable <name> | disable <name> [yes] | ping | shutdown\n"));
     }
     return (int)err_resp(resp, resplen, SV_EX_USAGE, "unknown command");
 }

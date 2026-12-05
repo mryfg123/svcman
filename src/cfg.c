@@ -23,6 +23,8 @@ void cfg_defaults(cfg *c)
     c->log_backups = 5;
     c->sock_perm = 0600;
     snprintf(c->logdir, sizeof c->logdir, PREFIX "/var/log");
+    snprintf(c->log_socket, sizeof c->log_socket, "%s", SV_DEFAULT_LOG_SOCK);
+    snprintf(c->lang, sizeof c->lang, "auto");
     snprintf(c->program_dirs[0], sizeof c->program_dirs[0], "%s",
              SV_DEFAULT_PROGDIR);
     c->nprogram_dirs = 1;
@@ -60,15 +62,15 @@ static int add_prog(cfg *c, const char *name, const char *source, int is_static,
     program *p;
 
     if (!valid_name(name)) {
-        snprintf(err, errlen, "%s: invalid program name '%s'", source, name);
+        snprintf(err, errlen, T("%s: invalid program name '%s'"), source, name);
         return -1;
     }
     if (cfg_find(c, name)) {
-        snprintf(err, errlen, "%s: duplicate program '%s'", source, name);
+        snprintf(err, errlen, T("%s: duplicate program '%s'"), source, name);
         return -1;
     }
     if (c->nprogs >= SV_MAX_PROGS) {
-        snprintf(err, errlen, "too many programs (max %d)", SV_MAX_PROGS);
+        snprintf(err, errlen, T("too many programs (max %d)"), SV_MAX_PROGS);
         return -1;
     }
     p = &c->progs[c->nprogs++];
@@ -134,18 +136,18 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
 
     if ((v = ini_get(d, section, "command"))) {
         if (copy_trim(p->command, sizeof p->command, v) != 0) {
-            snprintf(err, errlen, "%s: command too long", section);
+            snprintf(err, errlen, T("%s: command too long"), section);
             return -1;
         }
     }
     if (p->command[0] == '\0') {
-        snprintf(err, errlen, "%s: missing command", section);
+        snprintf(err, errlen, T("%s: missing command"), section);
         return -1;
     }
 
     prog_build_argv(p);
     if (p->argc <= 0 || !p->argv[0]) {
-        snprintf(err, errlen, "%s: bad command line", section);
+        snprintf(err, errlen, T("%s: bad command line"), section);
         return -1;
     }
 
@@ -154,15 +156,14 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
     if ((v = ini_get(d, section, "user")))
         copy_trim(p->user, sizeof p->user, v);
     if ((v = ini_get(d, section, "logfile"))) {
-        if (copy_trim(p->logfile, sizeof p->logfile, v) != 0) {
-            snprintf(err, errlen, "%s: logfile path too long", section);
-            return -1;
-        }
+        /* accepted for compatibility, but capture always goes to svcmanlogd */
+        p->legacy_logfile = 1;
+        (void)copy_trim(p->logfile, sizeof p->logfile, v);
     }
     if ((v = ini_get(d, section, "logfile_maxbytes"))) {
         long n;
         if (parse_bytes(v, &n) != 0) {
-            snprintf(err, errlen, "%s: bad logfile_maxbytes '%s'", section, v);
+            snprintf(err, errlen, T("%s: bad logfile_maxbytes '%s'"), section, v);
             return -1;
         }
         p->log_maxbytes = n;
@@ -171,7 +172,7 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
         char *end;
         long n = strtol(v, &end, 10);
         if (*trim(end) != '\0' || n < 0 || n > 1000) {
-            snprintf(err, errlen, "%s: bad logfile_backups '%s'", section, v);
+            snprintf(err, errlen, T("%s: bad logfile_backups '%s'"), section, v);
             return -1;
         }
         p->log_backups = (int)n;
@@ -179,7 +180,7 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
     if ((v = ini_get(d, section, "stopsignal"))) {
         int sig = signal_from_name(v);
         if (sig < 0) {
-            snprintf(err, errlen, "%s: unknown stopsignal '%s'", section, v);
+            snprintf(err, errlen, T("%s: unknown stopsignal '%s'"), section, v);
             return -1;
         }
         p->stopsignal = sig;
@@ -188,7 +189,7 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
         char *end;
         long n = strtol(v, &end, 10);
         if (*trim(end) != '\0' || n < 0 || n > 3600) {
-            snprintf(err, errlen, "%s: bad stopwaitsecs '%s'", section, v);
+            snprintf(err, errlen, T("%s: bad stopwaitsecs '%s'"), section, v);
             return -1;
         }
         p->stopwaitsecs = (int)n;
@@ -197,7 +198,7 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
         char *end;
         long n = strtol(v, &end, 10);
         if (*trim(end) != '\0' || n < 0 || n > 3600) {
-            snprintf(err, errlen, "%s: bad startsecs '%s'", section, v);
+            snprintf(err, errlen, T("%s: bad startsecs '%s'"), section, v);
             return -1;
         }
         p->startsecs = (int)n;
@@ -206,7 +207,7 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
         char *end;
         long n = strtol(v, &end, 10);
         if (*trim(end) != '\0' || n < 0 || n > 100) {
-            snprintf(err, errlen, "%s: bad startretries '%s'", section, v);
+            snprintf(err, errlen, T("%s: bad startretries '%s'"), section, v);
             return -1;
         }
         p->startretries = (int)n;
@@ -215,7 +216,7 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
         char *end;
         long n = strtol(v, &end, 10);
         if (*trim(end) != '\0' || n < 0 || n > 3600) {
-            snprintf(err, errlen, "%s: bad startsecs '%s'", section, v);
+            snprintf(err, errlen, T("%s: bad startsecs '%s'"), section, v);
             return -1;
         }
         p->startsecs = (int)n;
@@ -224,7 +225,7 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
         char *end;
         long n = strtol(v, &end, 10);
         if (*trim(end) != '\0' || n < 0 || n > 100) {
-            snprintf(err, errlen, "%s: bad startretries '%s'", section, v);
+            snprintf(err, errlen, T("%s: bad startretries '%s'"), section, v);
             return -1;
         }
         p->startretries = (int)n;
@@ -232,7 +233,7 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
     if ((v = ini_get(d, section, "autorestart"))) {
         int b = parse_bool(v);
         if (b < 0) {
-            snprintf(err, errlen, "%s: bad autorestart '%s'", section, v);
+            snprintf(err, errlen, T("%s: bad autorestart '%s'"), section, v);
             return -1;
         }
         p->autorestart = b;
@@ -240,12 +241,12 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
     if ((v = ini_get(d, section, "depends_on"))) {
         if (copy_trim(tmp, sizeof tmp, v) != 0 ||
             snprintf(p->depsrc, sizeof p->depsrc, "%s", tmp) >= (int)sizeof p->depsrc) {
-            snprintf(err, errlen, "%s: depends_on too long", section);
+            snprintf(err, errlen, T("%s: depends_on too long"), section);
             return -1;
         }
         prog_build_deps(p);
         if (p->ndeps < 0) {
-            snprintf(err, errlen, "%s: invalid depends_on", section);
+            snprintf(err, errlen, T("%s: invalid depends_on"), section);
             return -1;
         }
     }
@@ -284,7 +285,7 @@ static int read_global(cfg *c, ini_doc *d, char *err, size_t errlen)
         errno = 0;
         n = strtol(v, &end, 8);
         if (errno != 0 || *trim(end) != '\0' || n < 0 || n > 0777) {
-            snprintf(err, errlen, "bad sockperm '%s' (expect octal, e.g. 0600)", v);
+            snprintf(err, errlen, T("bad sockperm '%s' (expect octal, e.g. 0600)"), v);
             return -1;
         }
         c->sock_perm = (int)n;
@@ -293,23 +294,27 @@ static int read_global(cfg *c, ini_doc *d, char *err, size_t errlen)
         copy_trim(c->sock_group, sizeof c->sock_group, v);
     if ((v = ini_get(d, "svcman", "pidfile")))
         copy_trim(c->pidfile, sizeof c->pidfile, v);
+    if ((v = ini_get(d, "svcman", "lang")))
+        copy_trim(c->lang, sizeof c->lang, v);
+    if ((v = ini_get(d, "svcman", "log_socket")))
+        copy_trim(c->log_socket, sizeof c->log_socket, v);
     if ((v = ini_get(d, "svcman", "logfile")))
         copy_trim(c->logfile, sizeof c->logfile, v);
     if ((v = ini_get(d, "svcman", "program_dir")) &&
         add_dirs(c->program_dirs, &c->nprogram_dirs, v) != 0) {
-        snprintf(err, errlen, "too many program_dir entries (max %d)", SV_MAX_DIRS);
+        snprintf(err, errlen, T("too many program_dir entries (max %d)"), SV_MAX_DIRS);
         return -1;
     }
     if ((v = ini_get(d, "svcman", "enable_dir")) &&
         add_dirs(c->enable_dirs, &c->nenable_dirs, v) != 0) {
-        snprintf(err, errlen, "too many enable_dir entries (max %d)", SV_MAX_DIRS);
+        snprintf(err, errlen, T("too many enable_dir entries (max %d)"), SV_MAX_DIRS);
         return -1;
     }
     if ((v = ini_get(d, "svcman", "logdir")))
         copy_trim(c->logdir, sizeof c->logdir, v);
     if ((v = ini_get(d, "svcman", "logfile_maxbytes"))) {
         if (parse_bytes(v, &c->log_maxbytes) != 0) {
-            snprintf(err, errlen, "bad logfile_maxbytes '%s'", v);
+            snprintf(err, errlen, T("bad logfile_maxbytes '%s'"), v);
             return -1;
         }
     }
@@ -317,7 +322,7 @@ static int read_global(cfg *c, ini_doc *d, char *err, size_t errlen)
         char *end;
         long n = strtol(v, &end, 10);
         if (*trim(end) != '\0' || n < 0 || n > 1000) {
-            snprintf(err, errlen, "bad logfile_backups '%s'", v);
+            snprintf(err, errlen, T("bad logfile_backups '%s'"), v);
             return -1;
         }
         c->log_backups = (int)n;
@@ -326,7 +331,7 @@ static int read_global(cfg *c, ini_doc *d, char *err, size_t errlen)
         char *end;
         long n = strtol(v, &end, 10);
         if (*trim(end) != '\0' || n < 0) {
-            snprintf(err, errlen, "bad minfds '%s'", v);
+            snprintf(err, errlen, T("bad minfds '%s'"), v);
             return -1;
         }
         c->minfds = n;
@@ -335,7 +340,7 @@ static int read_global(cfg *c, ini_doc *d, char *err, size_t errlen)
         char *end;
         long n = strtol(v, &end, 10);
         if (*trim(end) != '\0' || n < 0) {
-            snprintf(err, errlen, "bad minprocs '%s'", v);
+            snprintf(err, errlen, T("bad minprocs '%s'"), v);
             return -1;
         }
         c->minprocs = n;
@@ -376,7 +381,7 @@ static int load_one_program_dir(cfg *c, const char *dir,
     int rc, ret = 0;
 
     if (path_join(pattern, sizeof pattern, dir, "*.ini") != 0) {
-        snprintf(err, errlen, "program_dir path too long");
+        snprintf(err, errlen, T("program_dir path too long"));
         return -1;
     }
     memset(&g, 0, sizeof g);
@@ -387,7 +392,7 @@ static int load_one_program_dir(cfg *c, const char *dir,
     }
     if (rc != 0) {
         globfree(&g);
-        snprintf(err, errlen, "%s: cannot list program directory", dir);
+        snprintf(err, errlen, T("%s: cannot list program directory"), dir);
         return -1;
     }
     for (i = 0; i < g.gl_pathc && ret == 0; i++) {
@@ -397,7 +402,7 @@ static int load_one_program_dir(cfg *c, const char *dir,
             break;
         }
         if (ini_count_prefix(d, "program:") == 0) {
-            snprintf(err, errlen, "%s: no [program:NAME] section", g.gl_pathv[i]);
+            snprintf(err, errlen, T("%s: no [program:NAME] section"), g.gl_pathv[i]);
             ret = -1;
         } else {
             ret = read_inline(c, d, g.gl_pathv[i], 0, err, errlen);
@@ -435,7 +440,7 @@ static void mark_enabled(cfg *c)
         for (d = 0; d < c->nenable_dirs && !p->enabled; d++) {
             if (path_join(link, sizeof link, c->enable_dirs[d], p->name) != 0)
                 continue;
-            snprintf(link + strlen(link), sizeof link - strlen(link), ".ini");
+            snprintf(link + strlen(link), sizeof link - strlen(link), T(".ini"));
             p->enabled = (lstat(link, &st) == 0 &&
                           (S_ISLNK(st.st_mode) || S_ISREG(st.st_mode)));
         }

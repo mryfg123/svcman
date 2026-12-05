@@ -3,6 +3,10 @@
 # is restarted when autorestart=yes, and is left FATAL when autorestart=no.
 #   tests/autorestart.sh ./build/svcman ./build/svcmanctl
 set -e
+# These suites assert English wording, so pin LANG. Language selection is
+# configuration first, then LANG; the Chinese path is covered by tests/i18n.sh.
+: "${LANG:=en_US.UTF-8}"
+export LANG
 SVCMAN=${1:?usage: autorestart.sh <svcman> <svcmanctl>}
 CTL=${2:?usage: autorestart.sh <svcman> <svcmanctl>}
 root=$(mktemp -d)
