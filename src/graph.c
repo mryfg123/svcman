@@ -156,7 +156,7 @@ int graph_start_all_enabled(cfg *c, char *out, size_t outlen)
         if (proc_start_tree(c, p, line, sizeof line, err, sizeof err) != 0) {
             snprintf(p->err, sizeof p->err, "%s", err);
             p->state = ST_DEP_FAIL;
-            dlog(c, T("autostart %s failed: %s"), p->name, err);
+            dlog(c, T("spawnerr: %s"), err);
             if (outlen) {
                 snprintf(out + strlen(out), outlen - strlen(out),
                          "%s: %s\n", p->name, err);

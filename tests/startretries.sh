@@ -47,10 +47,10 @@ sleep 7
 # No log daemon here, so the supervisor mirrors to the file once it notices
 # the ring is not being drained; that takes a few seconds of quiet.
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    grep -q "gave up after 3 startup attempt(s)" "$root/var/log/svcman.log" 2>/dev/null && break
+    grep -q "gave up: bad entered FATAL state" "$root/var/log/svcman.log" 2>/dev/null && break
     sleep 1
 done
-grep -q "gave up after 3 startup attempt(s)" "$root/var/log/svcman.log" ||
+grep -q "gave up: bad entered FATAL state" "$root/var/log/svcman.log" ||
     fail "bad should use 3 attempts"
 
 "$CTL" $C status bad | grep -q "start_failures=3" ||

@@ -54,7 +54,7 @@ sleep 2.5
 
 printf '[program:extra]\ncommand=/bin/sleep 60\n' > "$root/etc/svcman/services/extra.ini"
 "$CTL" $C enable extra >/dev/null
-"$CTL" $C update | grep -q "started extra" || fail "update did not start new program"
+"$CTL" $C update | grep -q "spawned: 'extra'" || fail "update did not start new program"
 
 printf 'n\n' | "$CTL" $C disable db >/dev/null 2>&1 && fail "disable without y must fail"
 printf 'y\n' | "$CTL" $C disable db >/dev/null 2>&1 || fail "disable with y"

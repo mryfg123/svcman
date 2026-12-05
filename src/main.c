@@ -190,7 +190,9 @@ int main(int argc, char **argv)
 {
     const char *conf = SV_CONF_PATH;
     const char *sock_override = NULL;
+    int conf_given = 0;
     int non_root_flag = 0, daemon_flag = 0;
+    struct stat st;
     int i, rc;
     char err[256];
     struct sockaddr_un sa;
@@ -199,10 +201,13 @@ int main(int argc, char **argv)
 
     sv_i18n_init(NULL);
     for (i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--config") == 0 && i + 1 < argc)
+        if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
             conf = argv[++i];
-        else if (strncmp(argv[i], "--config=", 9) == 0)
+            conf_given = 1;
+        } else if (strncmp(argv[i], "--config=", 9) == 0) {
             conf = argv[i] + 9;
+            conf_given = 1;
+        }
         else if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc)
             sock_override = argv[++i];
         else if (strncmp(argv[i], "--socket=", 9) == 0)
@@ -225,9 +230,15 @@ int main(int argc, char **argv)
     sv_is_root = (geteuid() == 0);
     sv_foreground = !daemon_flag;
     if (!sv_is_root && !non_root_flag)
-        fprintf(stderr,
-                T("svcman: warning: non-root: 'user' and resource limits "
-                "(minfds/minprocs) are ignored (pass --non-root to silence)\n"));
+        fputs(T("svcman: warning: non-root: 'user' and resource limits "
+                "(minfds/minprocs) are ignored (pass --non-root to silence)\n"),
+              stderr);
+
+    /* an explicitly named config must exist; the default path may not */
+    if (conf_given && stat(conf, &st) != 0) {
+        fprintf(stderr, T("svcman: config %s: %s\n"), conf, errno_hint(errno));
+        return SV_EX_CONFIG;
+    }
 
     rc = cfg_load_full(&g_cfg, conf, err, sizeof err);
     if (rc != 0) {
@@ -244,7 +255,7 @@ int main(int argc, char **argv)
         apply_rlimits(&g_cfg);
 
     if (daemon_flag && daemonize() != 0) {
-        fprintf(stderr, T("svcman: cannot daemonize\n"));
+        fputs(T("svcman: cannot daemonize\n"), stderr);
         return SV_EX_USAGE;
     }
 
@@ -274,21 +285,20 @@ int main(int argc, char **argv)
     }
     ev_add_tick(200, on_tick, NULL);
 
-    dlog(&g_cfg, T("svcman %s started, pid=%d, socket=%s, programs=%d"),
-         SVCMAN_VERSION, (int)getpid(), g_cfg.sockfile, g_cfg.nprogs);
+    dlog(&g_cfg, T("control interface '%s' initialized, listening on %s"),
+         "svcman", g_cfg.sockfile);
+    if (daemon_flag)
+        dlog(&g_cfg, T("daemonizing the svcman process"));
+    dlog(&g_cfg, T("svcman %s started with pid %d (%d programs)"),
+         SVCMAN_VERSION, (int)getpid(), g_cfg.nprogs);
 
-    {
-        char out[2048] = "";
-        graph_start_all_enabled(&g_cfg, out, sizeof out);
-        if (out[0])
-            dlog(&g_cfg, T("autostart: %s"), out);
-    }
+    graph_start_all_enabled(&g_cfg, NULL, 0);
 
     sv_runtime_active = 1;
     ev_run();
     sv_runtime_active = 0;
 
-    dlog(&g_cfg, T("shutting down"));
+    dlog(&g_cfg, T("received exit request, shutting down"));
     proc_stop_all(&g_cfg);
     proc_drain(&g_cfg);
     sv_log_close();

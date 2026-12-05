@@ -404,7 +404,7 @@ static int cmd_update(cfg *c, char *resp, size_t cap)
         if (!p || p->pid > 0 || !p->enabled)
             continue;
         if (proc_start_tree(c, p, out, sizeof out, err, sizeof err) == 0)
-            used = ap(resp, cap, used, "started %s\n", p->name);
+            used = ap(resp, cap, used, T("spawned: '%s'\n"), p->name);
         else
             used = ap(resp, cap, used, "failed %s: %s\n", p->name, err);
     }

@@ -118,6 +118,30 @@ static void child_setup(program *p, int logfd, int errfd)
 
 #define SV_LINE_MAX 4096
 
+static void note_pid(cfg *c, program *p, int level, uint32_t pid,
+                     const char *fmt, ...)
+{
+    char buf[SV_LINE_MAX];
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, T(fmt), ap);
+    va_end(ap);
+    sv_log_line_pid(c, SV_SRC_SVCMAN, level, pid, p->name, buf, strlen(buf));
+}
+
+void proc_note_level(cfg *c, program *p, int level, const char *fmt, ...)
+{
+    char buf[SV_LINE_MAX];
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, T(fmt), ap);
+    va_end(ap);
+    sv_log_line_pid(c, SV_SRC_SVCMAN, level, (uint32_t)p->pid, p->name,
+                    buf, strlen(buf));
+}
+
 void proc_note(cfg *c, program *p, const char *fmt, ...)
 {
     char buf[SV_LINE_MAX];
@@ -126,7 +150,18 @@ void proc_note(cfg *c, program *p, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, T(fmt), ap);
     va_end(ap);
-    sv_log_line(c, SV_SRC_SVCMAN, 6, p->name, buf, strlen(buf));
+    sv_log_line_pid(c, SV_SRC_SVCMAN, 6, (uint32_t)p->pid, p->name,
+                    buf, strlen(buf));
+}
+
+/* "exit status 3" or "terminated by SIGKILL", as supervisord words it */
+static const char *exit_desc(int status, char *buf, size_t n)
+{
+    if (status < 0)
+        snprintf(buf, n, T("terminated by SIG%s"), signal_name(-status));
+    else
+        snprintf(buf, n, T("exit status %d"), status);
+    return buf;
 }
 
 /* a line longer than the buffer is emitted in chunks, kept printable */
@@ -146,7 +181,7 @@ static void emit_line(cfg *c, program *p, const char *buf, size_t len)
     if (printable * 2 < len)
         return;                     /* binary garbage: drop the line */
     g_dbg_lines++;
-    sv_log_line(c, SV_SRC_SVCMAN, 6, p->name, buf, len);
+    sv_log_line_pid(c, SV_SRC_SVCMAN, 6, (uint32_t)p->pid, p->name, buf, len);
 }
 
 /* 200ms tick: drain every child pipe down to EAGAIN, never block */
@@ -265,7 +300,8 @@ int proc_start(cfg *c, program *p, char *err, size_t errlen)
     p->linelen = 0;
     if (p->legacy_logfile && !p->legacy_warned) {
         p->legacy_warned = 1;
-        dlog(c, T("%s: logfile ignored, logs go to svcmanlogd"), p->name);
+        proc_note_level(c, p, 4, T("%s: logfile ignored, logs go to svcmanlogd"),
+                        p->name);
     }
     p->pid = pid;
     p->state = ST_STARTING;
@@ -273,8 +309,7 @@ int proc_start(cfg *c, program *p, char *err, size_t errlen)
     p->started_at = p->launched_at;
     p->exit_status = 0;
     p->start_attempts++;
-    dlog(c, T("started %s (pid %d): %s"), p->name, (int)pid, p->command);
-    proc_note(c, p, "started pid=%d cmd=%s", (int)pid, p->command);
+    proc_note(c, p, T("spawned: '%s' with pid %d"), p->name, (int)pid);
     return 0;
 }
 
@@ -282,13 +317,14 @@ int proc_stop(cfg *c, program *p, char *err, size_t errlen)
 {
     int i, st = 0;
     long waited = 0;
+    uint32_t cpid;
 
     if (p->pid <= 0) {
         p->state = ST_STOPPED;
         return 0;
     }
-    dlog(c, T("stopping %s (pid %d) with SIG%s"), p->name, (int)p->pid,
-         signal_name(p->stopsignal));
+    cpid = (uint32_t)p->pid;      /* remembered: p->pid is cleared on reap */
+    proc_note(c, p, T("waiting for %s to stop"), p->name);
 
     if (kill(-p->pid, p->stopsignal) != 0 && kill(p->pid, p->stopsignal) != 0) {
         if (errno == ESRCH) {
@@ -298,38 +334,48 @@ int proc_stop(cfg *c, program *p, char *err, size_t errlen)
             p->restart_at = 0;
             return 0;
         }
-        snprintf(err, errlen, T("%s: kill: %s"), p->name,
-                 errno_hint(errno));
+        snprintf(err, errlen, T("%s: kill: %s"), p->name, errno_hint(errno));
         return -1;
     }
 
     for (waited = 0; waited < (long)p->stopwaitsecs * 1000; waited += 100) {
-        pid_t r = waitpid(p->pid, &st, WNOHANG);
-        if (r == p->pid) {
-            p->pid = 0;
-            p->state = ST_STOPPED;
-            p->restart_at = 0;
-            p->exit_status = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-            proc_note(c, p, "stopped status=%d", p->exit_status);
-            return 0;
+        if (waitpid(p->pid, &st, WNOHANG) != p->pid) {
+            usleep(100000);
+            continue;
         }
-        usleep(100000);
+        p->pid = 0;
+        p->state = ST_STOPPED;
+        p->restart_at = 0;
+        p->exit_status = WIFEXITED(st) ? WEXITSTATUS(st)
+                        : WIFSIGNALED(st) ? -WTERMSIG(st) : -1;
+        {
+            char d[64];
+            note_pid(c, p, 6, cpid, T("stopped: %s (%s; expected)"),
+                     p->name, exit_desc(p->exit_status, d, sizeof d));
+        }
+        return 0;
     }
 
-    dlog(c, T("%s did not exit within %ds, sending SIGKILL"),
-         p->name, p->stopwaitsecs);
+    proc_note_level(c, p, 4, T("killing %s (pid %d) with SIGKILL"),
+                    p->name, (int)cpid);
     kill(-p->pid, SIGKILL);
     kill(p->pid, SIGKILL);
     for (i = 0; i < 50; i++) {
-        if (waitpid(p->pid, &st, WNOHANG) == p->pid) {
-            p->pid = 0;
-            p->state = ST_STOPPED;
-            p->restart_at = 0;
-            p->exit_status = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-            proc_note(c, p, "killed after timeout");
-            return 0;
+        if (waitpid(p->pid, &st, WNOHANG) != p->pid) {
+            usleep(100000);
+            continue;
         }
-        usleep(100000);
+        p->pid = 0;
+        p->state = ST_STOPPED;
+        p->restart_at = 0;
+        p->exit_status = WIFEXITED(st) ? WEXITSTATUS(st)
+                        : WIFSIGNALED(st) ? -WTERMSIG(st) : -1;
+        {
+            char d[64];
+            note_pid(c, p, 6, cpid, T("stopped: %s (%s; expected)"),
+                     p->name, exit_desc(p->exit_status, d, sizeof d));
+        }
+        return 0;
     }
     snprintf(err, errlen, T("%s: child did not reap after SIGKILL"), p->name);
     return -1;
@@ -370,7 +416,8 @@ int proc_start_tree(cfg *c, program *root, char *out, size_t outlen,
         if (outlen) {
             len = (int)strlen(out);
             if (len < (int)outlen)
-                snprintf(out + len, outlen - (size_t)len, T("started %s (pid %d)\n"),
+                snprintf(out + len, outlen - (size_t)len,
+                         T("spawned: '%s' with pid %d\n"),
                          p->name, (int)p->pid);
         }
     }
@@ -406,24 +453,26 @@ int proc_stop_tree(cfg *c, program *root, char *out, size_t outlen,
         if (outlen) {
             len = (int)strlen(out);
             if (len < (int)outlen)
-                snprintf(out + len, outlen - (size_t)len, T("stopped %s\n"), p->name);
+                snprintf(out + len, outlen - (size_t)len, T("stopped: %s\n"),
+                         p->name);
         }
     }
     return 0;
 }
 
-static void schedule_restart(cfg *c, program *p, long now)
+static void schedule_restart(cfg *c, program *p, long now, uint32_t cpid)
 {
     p->state = ST_BACKOFF;
     p->backoff_delay = p->backoff_delay ? p->backoff_delay * 2 : 1;
     if (p->backoff_delay > 30)
         p->backoff_delay = 30;
     p->restart_at = now + p->backoff_delay;
-    snprintf(p->err, sizeof p->err, T("exited with status %d"), p->exit_status);
-    dlog(c, T("%s exited with status %d, restarting in %ds"),
-         p->name, p->exit_status, p->backoff_delay);
-    proc_note(c, p, "unexpected exit status=%d, restart in %ds",
-              p->exit_status, p->backoff_delay);
+    {
+        char d[64];
+        snprintf(p->err, sizeof p->err, "%s",
+                 exit_desc(p->exit_status, d, sizeof d));
+        note_pid(c, p, 4, cpid, T("exited: %s (%s; not expected)"), p->name, d);
+    }
 }
 
 void proc_poll(cfg *c)
@@ -437,6 +486,9 @@ void proc_poll(cfg *c)
             now - p->launched_at >= p->startsecs && kill(p->pid, 0) == 0) {
             p->state = ST_RUNNING;
             p->start_failures = 0;
+            proc_note(c, p, T("success: %s entered RUNNING state, process has "
+                              "stayed up for > than %d seconds (startsecs)"),
+                      p->name, (int)p->startsecs);
         }
         if (p->state == ST_RUNNING && p->backoff_delay > 0 &&
             now - p->launched_at >= 10)
@@ -460,6 +512,8 @@ void proc_poll(cfg *c)
             continue;
 
         prev = p->state;
+        {
+        uint32_t cpid = (uint32_t)pid;
         p->pid = 0;
         proc_drain(c);
         p->exit_status = WIFEXITED(st) ? WEXITSTATUS(st)
@@ -468,11 +522,15 @@ void proc_poll(cfg *c)
         if (p->exit_status == 0) {         /* clean exit: never restarted */
             p->state = ST_STOPPED;
             snprintf(p->err, sizeof p->err, T("exited (status 0)"));
-            proc_note(c, p, "exited status=0");
+            {
+                char d[64];
+                note_pid(c, p, 6, cpid, T("exited: %s (%s; expected)"),
+                         p->name, exit_desc(0, d, sizeof d));
+            }
             continue;
         }
         if (prev == ST_RUNNING && p->autorestart && sv_runtime_active) {
-            schedule_restart(c, p, now);
+            schedule_restart(c, p, now, cpid);
             continue;
         }
         if (prev == ST_STARTING) {         /* died before reaching RUNNING */
@@ -487,30 +545,32 @@ void proc_poll(cfg *c)
                 snprintf(p->err, sizeof p->err,
                          T("exited during startup (attempt %d/%d)"),
                          p->start_failures, p->startretries + 1);
-                dlog(c, T("%s died during startup (attempt %d/%d, status %d), "
-                     "retry in %ds"), p->name, p->start_failures,
-                     p->startretries + 1, p->exit_status, p->backoff_delay);
-                proc_note(c, p, "startup attempt %d/%d failed status=%d, "
-                          "retry in %ds", p->start_failures,
-                          p->startretries + 1, p->exit_status, p->backoff_delay);
+                {
+                    char d[64];
+                    note_pid(c, p, 4, cpid, T("exited: %s (%s; not expected)"),
+                             p->name,
+                             exit_desc(p->exit_status, d, sizeof d));
+                }
                 continue;
             }
             p->state = ST_FATAL;
             snprintf(p->err, sizeof p->err,
                      T("exited during startup (attempt %d/%d)"),
                      p->start_failures, p->startretries + 1);
-            dlog(c, T("%s gave up after %d startup attempt(s), status=%d"),
-                 p->name, p->start_failures, p->exit_status);
-            proc_note(c, p, "startup failed permanently after %d attempt(s)",
-                      p->start_failures);
+            note_pid(c, p, 3, cpid,
+                     T("gave up: %s entered FATAL state, too many start "
+                       "retries too quickly"), p->name);
             continue;
         }
         p->state = ST_FATAL;
         snprintf(p->err, sizeof p->err, T("exited unexpectedly (status %d)"),
                  p->exit_status);
-        dlog(c, T("%s exited unexpectedly, status=%d, autorestart=%s"),
-             p->name, p->exit_status, p->autorestart ? "yes" : "no");
-        proc_note(c, p, "exited unexpectedly status=%d", p->exit_status);
+        {
+            char d[64];
+            note_pid(c, p, 4, cpid, T("exited: %s (%s; not expected)"),
+                     p->name, exit_desc(p->exit_status, d, sizeof d));
+        }
+        }
     }
 
     if (!sv_runtime_active)
@@ -529,15 +589,14 @@ void proc_poll(cfg *c)
             continue;
         p->restart_at = 0;
         if (proc_start(c, p, err, sizeof err) == 0) {
-            dlog(c, T("restarted %s (pid %d)"), p->name, (int)p->pid);
-            proc_note(c, p, "restarted pid=%d", (int)p->pid);
+            /* proc_start already logged "spawned:" */
         } else {
             p->state = ST_BACKOFF;
             p->backoff_delay = p->backoff_delay ? p->backoff_delay * 2 : 1;
             if (p->backoff_delay > 30)
                 p->backoff_delay = 30;
             p->restart_at = now + p->backoff_delay;
-            dlog(c, T("restart of %s failed: %s"), p->name, err);
+            proc_note_level(c, p, 3, T("spawnerr: %s"), err);
         }
     }
 }

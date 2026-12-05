@@ -180,7 +180,7 @@ sleep 4
 ctl status web | grep -q "log_state=degraded" || fail "stalled consumer not detected"
 ctl start web >/dev/null || fail "start while degraded"
 sleep 1
-grep -q "started web" "$root/var/log/svcman.log" || fail "fallback file not used while degraded"
+grep -q "spawned: 'web'" "$root/var/log/svcman.log" || fail "fallback file not used while degraded"
 kill -CONT "$logdpid" || fail "cannot resume logd"
 sleep 2
 ctl status web | grep -q "log_state=direct" || fail "state did not recover"

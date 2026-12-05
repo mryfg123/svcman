@@ -47,7 +47,9 @@ cp "$root/etc/svcman/services/zh.ini" "$root/etc/svcman/zh.ini"
 ctl() { "$CTL" --config "$root/etc/svcman.conf" "$@"; }
 
 # ------------------------------------------------- A. default is Chinese
-out=$(LANG=C "$SVCMAN" --config /nonexistent 2>&1 || true)
+rc=0
+out=$(LANG=C "$SVCMAN" --config "$root/no-such-dir/svcman.conf" 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "missing config should exit 2, got $rc: $out"
 echo "$out" | grep -q "错误" || fail "default language is not Chinese: $out"
 echo "$out" | grep -q "文件或目录不存在" || fail "errno hint not translated: $out"
 
@@ -133,7 +135,9 @@ echo "$out" | grep -q "监听" || fail "logd status not translated: $out"
 ctl start zh >/dev/null 2>&1 || true
 sleep 1
 out=$(ctl logcat -d -n 30)
-echo "$out" | grep -q "信息\|警告" || fail "log level not translated: $out"
+echo "$out" | grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} (INFO|WARN|ERRO|CRIT|DEBG) " ||
+    fail "log line is not in supervisord format: $out"
+echo "$out" | grep -q "控制接口" || fail "daemon note not translated: $out"
 echo "$out" | grep -q "启动完成" || fail "captured line missing from logcat: $out"
 echo "$out" | grep -q "已启动" || fail "daemon note not translated in logcat: $out"
 

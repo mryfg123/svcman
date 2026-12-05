@@ -592,7 +592,6 @@ static void drain_ring(void)
 
     while (ring_next(&g_ring, &v) && guard++ < 100000) {
         ld_route *r;
-        time_t sec = (time_t)(v.wall_ms / 1000);
         int n;
 
         /* live clients first: they must never wait for the disk */
@@ -609,10 +608,9 @@ static void drain_ring(void)
             continue;
         if (r->level >= 0 && (int)v.level > r->level)
             continue;
-        localtime_r(&sec, &tm);
-        strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &tm);
-        n = snprintf(line, sizeof line, "%s %s %.*s[%u]: %.*s\n",
-                     stamp, T(log_level_name(v.level)),
+        log_stamp_ms(stamp, sizeof stamp, v.wall_ms);
+        n = snprintf(line, sizeof line, "%s %-4s %.*s[%u]: %.*s\n",
+                     stamp, log_level_name(v.level),
                      (int)v.tag_len, v.tag, (unsigned)v.pid,
                      (int)v.msg_len, v.msg);
         if (n > 0)

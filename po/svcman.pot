@@ -1,6 +1,3 @@
-# svcman translation catalogue.
-# Read at start-up from <prefix>/share/locale/<lang>/LC_MESSAGES/svcman.po,
-# or from $SVCMAN_LOCALE_DIR/<lang>.po. Plain text, no msgfmt needed.
 msgid ""
 msgstr ""
 "Project-Id-Version: svcman 0.1\n"
@@ -9,699 +6,573 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src
 msgid "  %s depends on %s\n"
 msgstr ""
 
-#: src
 msgid "%s already exists (takeover=off)"
 msgstr ""
 
-#: src
 msgid "%s belongs to uid %u, not ours"
 msgstr ""
 
-#: src
-msgid "%s did not exit within %ds, sending SIGKILL"
-msgstr ""
-
-#: src
-msgid "%s died during startup (attempt %d/%d, status %d), retry in %ds"
-msgstr ""
-
-#: src
 msgid "%s exists and is not a socket, leaving it"
 msgstr ""
 
-#: src
-msgid "%s exited unexpectedly, status=%d, autorestart=%s"
-msgstr ""
-
-#: src
-msgid "%s exited with status %d, restarting in %ds"
-msgstr ""
-
-#: src
-msgid "%s gave up after %d startup attempt(s), status=%d"
-msgstr ""
-
-#: src
 msgid "%s is held by another syslog daemon"
 msgstr ""
 
-#: src
+msgid "%s/.%s.ini.tmp.%d"
+msgstr ""
+
 msgid "%s: already disabled\n"
 msgstr ""
 
-#: src
 msgid "%s: already running (pid %d)"
 msgstr ""
 
-#: src
 msgid "%s: already stopped\n"
 msgstr ""
 
-#: src
 msgid "%s: bad autorestart '%s'"
 msgstr ""
 
-#: src
 msgid "%s: bad command line"
 msgstr ""
 
-#: src
 msgid "%s: bad logfile_backups '%s'"
 msgstr ""
 
-#: src
 msgid "%s: bad logfile_maxbytes '%s'"
 msgstr ""
 
-#: src
 msgid "%s: bad magic"
 msgstr ""
 
-#: src
 msgid "%s: bad startretries '%s'"
 msgstr ""
 
-#: src
 msgid "%s: bad startsecs '%s'"
 msgstr ""
 
-#: src
 msgid "%s: bad stopwaitsecs '%s'"
 msgstr ""
 
-#: src
 msgid "%s: cannot list program directory"
 msgstr ""
 
-#: src
 msgid "%s: child did not reap after SIGKILL"
 msgstr ""
 
-#: src
 msgid "%s: command too long"
 msgstr ""
 
-#: src
 msgid "%s: depends on unknown program '%s'"
 msgstr ""
 
-#: src
 msgid "%s: depends_on too long"
 msgstr ""
 
-#: src
 msgid "%s: disabled\n"
 msgstr ""
 
-#: src
 msgid "%s: duplicate program '%s'"
 msgstr ""
 
-#: src
 msgid "%s: enable path too long"
 msgstr ""
 
-#: src
 msgid "%s: exec failed: %s"
 msgstr ""
 
-#: src
 msgid "%s: fork: %s"
 msgstr ""
 
-#: src
 msgid "%s: inline section, always enabled\n"
 msgstr ""
 
-#: src
 msgid "%s: invalid depends_on"
 msgstr ""
 
-#: src
 msgid "%s: invalid program name '%s'"
 msgstr ""
 
-#: src
 msgid "%s: kill: %s"
 msgstr ""
 
-#: src
 msgid "%s: logfile ignored, logs go to svcmanlogd"
 msgstr ""
 
-#: src
 msgid "%s: missing command"
 msgstr ""
 
-#: src
 msgid "%s: no [program:NAME] section"
 msgstr ""
 
-#: src
 msgid "%s: no such enable directory (tried %s)"
 msgstr ""
 
-#: src
 msgid "%s: not a log segment"
 msgstr ""
 
-#: src
 msgid "%s: path too long"
 msgstr ""
 
-#: src
 msgid "%s: pipe: %s"
 msgstr ""
 
-#: src
 msgid "%s: unknown stopsignal '%s'"
 msgstr ""
 
-#: src
 msgid "%s: unlink: %s"
 msgstr ""
 
-#: src
+msgid "../%s.ini"
+msgstr ""
+
+msgid ".ini"
+msgstr ""
+
+msgid "/svcman.log.%u.%016llx"
+msgstr ""
+
 msgid "; rolled back %d link(s)"
 msgstr ""
 
-#: src
+msgid "BACKOFF"
+msgstr ""
+
 msgid "DEPENDS"
 msgstr ""
 
-#: src
+msgid "DEP_FAIL"
+msgstr ""
+
 msgid "ENABLED"
 msgstr ""
 
-#: src
 msgid "ERROR %d %s\n"
 msgstr ""
 
-#: src
+msgid "FATAL"
+msgstr ""
+
 msgid "NAME"
 msgstr ""
 
-#: src
 msgid "OK\n%-16s %-10s %-8s %-7s %-9s %s\n"
 msgstr ""
 
-#: src
 msgid "OK\ncommands: status [name] | start <name> | stop <name> | restart <name> | pid [name] | reread | update | reload | enable <name> | disable <name> [yes] | ping | shutdown\n"
 msgstr ""
 
-#: src
 msgid "OK\nenabled state reloaded\n"
 msgstr ""
 
-#: src
 msgid "OK\npong\n"
 msgstr ""
 
-#: src
 msgid "OK\nshutting down\n"
 msgstr ""
 
-#: src
 msgid "PID"
 msgstr ""
 
-#: src
+msgid "RUNNING"
+msgstr ""
+
+msgid "STARTING"
+msgstr ""
+
 msgid "STATE"
 msgstr ""
 
-#: src
+msgid "STOPPED"
+msgstr ""
+
+msgid "UNKNOWN"
+msgstr ""
+
 msgid "UPTIME"
 msgstr ""
 
-#: src
 msgid "[svcman] %s\n"
 msgstr ""
 
-#: src
 msgid "[svcmanlogd] %s\n"
 msgstr ""
 
-#: src
 msgid "abstract socket name too long (%zu > %zu)"
 msgstr ""
 
-#: src
 msgid "already exists"
 msgstr ""
 
-#: src
 msgid "attached to existing ring of %llu bytes"
 msgstr ""
 
-#: src
-msgid "autostart %s failed: %s"
-msgstr ""
-
-#: src
-msgid "autostart: %s"
-msgstr ""
-
-#: src
 msgid "bad buffer_size '%s' (>= 64k)"
 msgstr ""
 
-#: src
 msgid "bad disk backups '%s'"
 msgstr ""
 
-#: src
 msgid "bad disk maxbytes '%s'"
 msgstr ""
 
-#: src
 msgid "bad logfile_backups '%s'"
 msgstr ""
 
-#: src
 msgid "bad logfile_maxbytes '%s'"
 msgstr ""
 
-#: src
 msgid "bad max_open_files '%s'"
 msgstr ""
 
-#: src
 msgid "bad minfds '%s'"
 msgstr ""
 
-#: src
 msgid "bad minprocs '%s'"
 msgstr ""
 
-#: src
 msgid "bad record_max '%s' (512..65535)"
 msgstr ""
 
-#: src
 msgid "bad response"
 msgstr ""
 
-#: src
 msgid "bad response from daemon"
 msgstr ""
 
-#: src
 msgid "bad response: %s\n"
 msgstr ""
 
-#: src
 msgid "bad response: empty"
 msgstr ""
 
-#: src
 msgid "bad response: empty\n"
 msgstr ""
 
-#: src
 msgid "bad sockperm '%s' (expect octal, e.g. 0600)"
 msgstr ""
 
-#: src
 msgid "bad takeover '%s' (auto|off|force)"
 msgstr ""
 
-#: src
 msgid "bad takeover_retry '%s'"
 msgstr ""
 
-#: src
 msgid "bind %s: %s"
 msgstr ""
 
-#: src
 msgid "bootstrap"
 msgstr ""
 
-#: src
 msgid "canceled\n"
 msgstr ""
 
-#: src
 msgid "cannot disable inline program '%s'; move it to %s/%s.ini"
 msgstr ""
 
-#: src
 msgid "cannot open %s: %s"
 msgstr ""
 
-#: src
 msgid "cannot take over %s: %s"
 msgstr ""
 
-#: src
 msgid "chgrp %s to '%s': %s"
 msgstr ""
 
-#: src
 msgid "chmod %s to %04o: %s"
 msgstr ""
 
-#: src
 msgid "confirmation required, pass -y"
 msgstr ""
 
-#: src
+msgid "control interface '%s' initialized, listening on %s"
+msgstr ""
+
 msgid "control socket: %s"
 msgstr ""
 
-#: src
 msgid "created ring %s; pass --main-config if the supervisor already runs"
 msgstr ""
 
-#: src
 msgid "daemon not running (socket: %s)"
 msgstr ""
 
-#: src
 msgid "daemon not running (socket: %s)\n"
 msgstr ""
 
-#: src
+msgid "daemonizing the svcman process"
+msgstr ""
+
+msgid "dbg drain %s: bytes=%ld lines=%ld linelen=%zu n=%zd\n"
+msgstr ""
+
 msgid "degraded"
 msgstr ""
 
-#: src
 msgid "dependency %s failed to start: %s"
 msgstr ""
 
-#: src
 msgid "dependency cycle: %s"
 msgstr ""
 
-#: src
 msgid "dependency graph too large"
 msgstr ""
 
-#: src
 msgid "direct"
 msgstr ""
 
-#: src
 msgid "empty abstract socket name"
 msgstr ""
 
-#: src
 msgid "empty socket descriptor"
 msgstr ""
 
-#: src
 msgid "empty socket path"
 msgstr ""
 
-#: src
 msgid "enable:"
 msgstr ""
 
-#: src
+msgid "exit status %d"
+msgstr ""
+
 msgid "exited (status 0)"
 msgstr ""
 
-#: src
 msgid "exited during startup (attempt %d/%d)"
 msgstr ""
 
-#: src
 msgid "exited unexpectedly (status %d)"
 msgstr ""
 
-#: src
-msgid "exited with status %d"
+msgid "exited: %s (%s; expected)"
 msgstr ""
 
-#: src
+msgid "exited: %s (%s; not expected)"
+msgstr ""
+
 msgid "filesystem does not support symlinks"
 msgstr ""
 
-#: src
 msgid "ftruncate %s: %s"
 msgstr ""
 
-#: src
+msgid "gave up: %s entered FATAL state, too many start retries too quickly"
+msgstr ""
+
 msgid "internal: program out of range"
 msgstr ""
 
-#: src
+msgid "killing %s (pid %d) with SIGKILL"
+msgstr ""
+
 msgid "listening on %s"
 msgstr ""
 
-#: src
 msgid "log ring generation changed to %llu"
 msgstr ""
 
-#: src
+msgid "log ring is not drained, copying to this file"
+msgstr ""
+
 msgid "logd not running (socket: %s)\n"
 msgstr ""
 
-#: src
 msgid "malformed json from daemon"
 msgstr ""
 
-#: src
 msgid "missing program name"
 msgstr ""
 
-#: src
 msgid "mmap %s: %s"
 msgstr ""
 
-#: src
 msgid "no"
 msgstr ""
 
-#: src
 msgid "no space left on device"
 msgstr ""
 
-#: src
 msgid "no such file or directory"
 msgstr ""
 
-#: src
 msgid "ok state=%s listen=%s listen_fd=%d ring=%llu used=%llu dropped=%llu lost=%llu clients=%d\n"
 msgstr ""
 
-#: src
 msgid "out of memory\n"
 msgstr ""
 
-#: src
 msgid "path too long"
 msgstr ""
 
-#: src
 msgid "permission denied"
 msgstr ""
 
-#: src
 msgid "program_dir path too long"
 msgstr ""
 
-#: src
 msgid "read-only file system"
 msgstr ""
 
-#: src
-msgid "restart of %s failed: %s"
+msgid "received exit request, shutting down"
 msgstr ""
 
-#: src
-msgid "restarted %s (pid %d)"
-msgstr ""
-
-#: src
 msgid "service not running: %s"
 msgstr ""
 
-#: src
 msgid "shm_open %s: %s"
 msgstr ""
 
-#: src
 msgid "shutting down"
 msgstr ""
 
-#: src
 msgid "socket path too long (%zu > %zu)"
 msgstr ""
 
-#: src
 msgid "socket: %s"
 msgstr ""
 
-#: src
-msgid "started %s (pid %d)\n"
+msgid "spawned: '%s'\n"
 msgstr ""
 
-#: src
-msgid "started %s (pid %d): %s"
+msgid "spawned: '%s' with pid %d"
 msgstr ""
 
-#: src
+msgid "spawned: '%s' with pid %d\n"
+msgstr ""
+
+msgid "spawnerr: %s"
+msgstr ""
+
 msgid "started, ring=%luk, socket=%s, disk=%s/%s"
 msgstr ""
 
-#: src
 msgid "stat %s: %s"
 msgstr ""
 
-#: src
-msgid "stopped %s\n"
+msgid "stopped: %s\n"
 msgstr ""
 
-#: src
-msgid "stopping %s (pid %d) with SIG%s"
+msgid "stopped: %s (%s; expected)"
 msgstr ""
 
-#: src
-msgid "svcman %s started, pid=%d, socket=%s, programs=%d"
+msgid "success: %s entered RUNNING state, process has stayed up for > than %d seconds (startsecs)"
 msgstr ""
 
-#: src
+msgid "svcman %s started with pid %d (%d programs)"
+msgstr ""
+
 msgid "svcman: %s\n"
 msgstr ""
 
-#: src
 msgid "svcman: already running, pid=%s\n"
 msgstr ""
 
-#: src
 msgid "svcman: cannot daemonize\n"
 msgstr ""
 
-#: src
 msgid "svcman: cannot write pidfile %s\n"
 msgstr ""
 
-#: src
+msgid "svcman: config %s: %s\n"
+msgstr ""
+
 msgid "svcman: flock %s: %s\n"
 msgstr ""
 
-#: src
 msgid "svcman: pidfile %s: %s\n"
 msgstr ""
 
-#: src
 msgid "svcman: socket: %s\n"
 msgstr ""
 
-#: src
 msgid "svcman: warning: non-root: 'user' and resource limits (minfds/minprocs) are ignored (pass --non-root to silence)\n"
 msgstr ""
 
-#: src
 msgid "svcmanctl: %s\n"
 msgstr ""
 
-#: src
 msgid "svcmanctl: logcat: unknown option %s\n"
 msgstr ""
 
-#: src
 msgid "svcmanctl: missing program name\n"
 msgstr ""
 
-#: src
 msgid "svcmanctl: path too long\n"
 msgstr ""
 
-#: src
 msgid "svcmanctl: socket: %s\n"
 msgstr ""
 
-#: src
 msgid "svcmanctl: write: %s\n"
 msgstr ""
 
-#: src
 msgid "svcmanlogd: %s\n"
 msgstr ""
 
-#: src
 msgid "svcmanlogd: cannot fork\n"
 msgstr ""
 
-#: src
 msgid "svcmanlogd: warning: non-root: 'user' and resource limits are ignored (pass --non-root to silence)\n"
 msgstr ""
 
-#: src
+msgid "terminated by SIG%s"
+msgstr ""
+
 msgid "these services will not start after disable.\n"
 msgstr ""
 
-#: src
 msgid "too many [route:] sections (max %d)"
 msgstr ""
 
-#: src
 msgid "too many enable_dir entries (max %d)"
 msgstr ""
 
-#: src
 msgid "too many program_dir entries (max %d)"
 msgstr ""
 
-#: src
 msgid "too many programs (max %d)"
 msgstr ""
 
-#: src
 msgid "type y to confirm, anything else cancels: "
 msgstr ""
 
-#: src
 msgid "unknown group '%s'"
 msgstr ""
 
-#: src
 msgid "unknown program: %s"
 msgstr ""
 
-#: src
 msgid "usage: svcman [--config FILE] [--socket DESC] [--non-root] [-d] [-h]\n  --config FILE   main configuration (default %s)\n  --socket DESC   unix:///path or unix_abstract:name\n  --non-root      suppress the non-root warning\n  -d, --daemon    detach and run in the background\n  -f, --foreground  stay in the foreground (default)\n"
 msgstr ""
 
-#: src
 msgid "usage: svcmanctl [--config FILE] [--socket DESC] [-y] [--json] <command> [args]\ncommands:\n  status [name]   start <name>   stop <name>   restart <name>\n  pid [name]      reread         update         reload\n  enable <name>   disable <name> is-enabled <name>   ping   shutdown\n  logcat [-d] [-f] [-b TAG] [-t FROM,TO] [-n N] [--json] [--status]\n  logd-status\n"
 msgstr ""
 
-#: src
 msgid "usage: svcmanlogd [--config FILE] [--main-config FILE] [-f] [-d] [-h]\n  --config FILE       log daemon configuration (default %s)\n  --main-config FILE  svcman configuration, used to locate the log ring\n"
 msgstr ""
 
-#: src
+msgid "waiting for %s to stop"
+msgstr ""
+
 msgid "warning: %s is required by enabled service(s):\n%s"
 msgstr ""
 
-#: src
 msgid "warning: %s; syslog capture disabled"
 msgstr ""
 
-#: src
 msgid "warning: cannot raise RLIMIT_NOFILE: %s"
 msgstr ""
 
-#: src
 msgid "warning: cannot raise RLIMIT_NPROC: %s"
 msgstr ""
 
-#: src
 msgid "write %s: %s"
 msgstr ""
 
-#: src
 msgid "yes"
-msgstr ""
-
-#: src/log.c
-msgid "log ring is not drained, copying to this file"
 msgstr ""
 

@@ -26,8 +26,9 @@ int64_t now_ms(void)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* supervisord's short tokens; several syslog levels share one token */
 static const char *level_names[] = {
-    "EMERG", "ALERT", "CRIT", "ERR", "WARNING", "NOTICE", "INFO", "DEBUG"
+    "CRIT", "CRIT", "CRIT", "ERRO", "WARN", "INFO", "INFO", "DEBG"
 };
 
 const char *log_level_name(int level)
@@ -39,18 +40,34 @@ const char *log_level_name(int level)
 
 int log_level_parse(const char *name)
 {
+    static const struct {
+        const char *name;
+        int level;
+    } tab[] = {
+        { "EMERG", 0 }, { "ALERT", 1 }, { "CRIT", 2 }, { "CRITICAL", 2 },
+        { "ERR", 3 }, { "ERRO", 3 }, { "ERROR", 3 },
+        { "WARNING", 4 }, { "WARN", 4 },
+        { "NOTICE", 5 }, { "INFO", 6 },
+        { "DEBUG", 7 }, { "DEBG", 7 }
+    };
     int i;
 
-    for (i = 0; i < 8; i++)
-        if (strcasecmp(name, level_names[i]) == 0)
-            return i;
-    if (strcasecmp(name, "WARN") == 0)
-        return 4;
-    if (strcasecmp(name, "ERROR") == 0)
-        return 3;
-    if (strcasecmp(name, "CRITICAL") == 0)
-        return 2;
+    for (i = 0; i < (int)(sizeof tab / sizeof tab[0]); i++)
+        if (strcasecmp(name, tab[i].name) == 0)
+            return tab[i].level;
     return -1;
+}
+
+/* "2026-12-05 15:18:32,145", the comma separator supervisord uses */
+void log_stamp_ms(char *buf, size_t n, int64_t wall_ms)
+{
+    struct tm tm;
+    time_t sec = (time_t)(wall_ms / 1000);
+
+    localtime_r(&sec, &tm);
+    snprintf(buf, n, "%04d-%02d-%02d %02d:%02d:%02d,%03d",
+             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+             tm.tm_hour, tm.tm_min, tm.tm_sec, (int)(wall_ms % 1000));
 }
 
 /* ---- rotation, shared with svcmanlogd -------------------------------- */
@@ -126,12 +143,11 @@ int log_write_raw(const char *path, long maxbytes, int backups,
 
 /* ---- fallback file --------------------------------------------------- */
 
-static void fallback_write(const char *line, size_t len)
+static void fallback_write(int level, const char *tag, uint32_t pid,
+                          const char *line, size_t len)
 {
-    char stamp[32];
-    struct tm tm;
-    time_t t = time(NULL);
-    char buf[4300];
+    char stamp[40];
+    char buf[4600];
     int n;
 
     if (g_fallback_dead)
@@ -143,9 +159,9 @@ static void fallback_write(const char *line, size_t len)
             return;
         }
     }
-    localtime_r(&t, &tm);
-    strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &tm);
-    n = snprintf(buf, sizeof buf, "%s %.*s\n", stamp, (int)len, line);
+    log_stamp_ms(stamp, sizeof stamp, now_ms());
+    n = snprintf(buf, sizeof buf, "%s %-4s %s[%u]: %.*s\n", stamp,
+                 log_level_name(level), tag, pid, (int)len, line);
     if (n < 0)
         return;
     if (n >= (int)sizeof buf)
@@ -160,18 +176,14 @@ static void fallback_dump_ring(void)
     uint64_t cur;
     sv_rec_view v;
     char buf[4600];
-    struct tm tm;
-    time_t t;
+    char stamp[40];
     int n;
 
     ring_scan_init(&g_ring, &cur);
     while (ring_scan_next(&g_ring, &cur, &v) == 1) {
-        t = (time_t)(v.wall_ms / 1000);
-        localtime_r(&t, &tm);
-        n = snprintf(buf, sizeof buf, T("%04d-%02d-%02d %02d:%02d:%02d %-5s %.*s[%u]: %.*s\n"),
-                     tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
-                     tm.tm_hour, tm.tm_min, tm.tm_sec,
-                     T(log_level_name((int)v.level)),
+        log_stamp_ms(stamp, sizeof stamp, v.wall_ms);
+        n = snprintf(buf, sizeof buf, "%s %-4s %.*s[%u]: %.*s\n", stamp,
+                     log_level_name((int)v.level),
                      (int)v.tag_len, v.tag, v.pid,
                      (int)v.msg_len, v.msg);
         if (n < 0)
@@ -255,11 +267,12 @@ void sv_log_tick(cfg *c)
     if (head != tail && g_last_progress && now - g_last_progress > 3000 &&
         g_state == SV_LOG_DIRECT) {
         g_state = SV_LOG_DEGRADED;
+        fallback_dump_ring();
         {
             const char *note = T("log ring is not drained, copying to this file");
-            fallback_write(note, strlen(note));
+            fallback_write(4, "svcman", (uint32_t)getpid(),
+                           note, strlen(note));
         }
-        fallback_dump_ring();
     }
 }
 
@@ -277,18 +290,24 @@ void sv_log_close(void)
 void sv_log_line(cfg *c, uint16_t source, int level, const char *tag,
                  const char *msg, size_t len)
 {
+    sv_log_line_pid(c, source, level, (uint32_t)getpid(), tag, msg, len);
+}
+
+void sv_log_line_pid(cfg *c, uint16_t source, int level, uint32_t pid,
+                     const char *tag, const char *msg, size_t len)
+{
     int stored = 0;
 
     (void)c;
     if (g_have_ring &&
-        ring_put(&g_ring, source, (uint16_t)level, (uint32_t)getpid(),
+        ring_put(&g_ring, source, (uint16_t)level, pid,
                  tag, msg, len, now_ms()) == 0)
         stored = 1;
     else if (g_have_ring)
         g_state = SV_LOG_DEGRADED;
     if (stored && g_state == SV_LOG_DIRECT)
         return;
-    fallback_write(msg, len);
+    fallback_write(level, tag, pid, msg, len);
 }
 
 /* ---- daemon messages ------------------------------------------------- */

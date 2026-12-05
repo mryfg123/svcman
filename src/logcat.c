@@ -62,11 +62,7 @@ static int64_t parse_time(const char *s)
 
 static void fmt_stamp(int64_t ms, char *buf, size_t n)
 {
-    time_t sec = (time_t)(ms / 1000);
-    struct tm tm;
-
-    localtime_r(&sec, &tm);
-    strftime(buf, n, "%Y-%m-%d %H:%M:%S", &tm);
+    log_stamp_ms(buf, n, ms);
 }
 
 static void print_record(const char *line, int json)
@@ -121,7 +117,7 @@ static void print_record(const char *line, int json)
         printf("%s\n", jw_ok(&w) ? jw_cstr(&w) : "{}");
         jw_free(&w);
     } else {
-        printf("%s %-7s %s[%u]: %s\n", stamp, T(log_level_name(level)), tag,
+        printf("%s %-4s %s[%u]: %s\n", stamp, log_level_name(level), tag,
                pid, tab + 1);
         fflush(stdout);
     }

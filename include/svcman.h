@@ -254,6 +254,7 @@ int  ring_next(sv_ring *r, sv_rec_view *out);
 void ring_scan_init(sv_ring *r, uint64_t *cur);
 int  ring_scan_next(sv_ring *r, uint64_t *cur, sv_rec_view *out);
 const char *log_level_name(int level);
+void        log_stamp_ms(char *buf, size_t n, int64_t wall_ms);
 
 /* ---- i18n ------------------------------------------------------------ */
 
@@ -345,6 +346,7 @@ int  proc_stop(cfg *c, program *p, char *err, size_t errlen);
 void proc_poll(cfg *c);
 void proc_drain(cfg *c);
 void proc_note(cfg *c, program *p, const char *fmt, ...);
+void proc_note_level(cfg *c, program *p, int level, const char *fmt, ...);
 int  proc_start_tree(cfg *c, program *root, char *out, size_t outlen,
                      char *err, size_t errlen);
 int  proc_stop_tree(cfg *c, program *root, char *out, size_t outlen,

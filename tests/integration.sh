@@ -156,7 +156,7 @@ echo "$out" | grep -q "db" || fail "recursive enable missed db: $out"
 [ -L "$root/etc/svcman/enable-services/web.ini" ] || fail "web link missing"
 [ -L "$root/etc/svcman/enable-services/report.ini" ] || fail "report link missing"
 
-ctl start report | grep -q "started web" || fail "start report did not start web"
+ctl start report | grep -q "spawned: 'web'" || fail "start report did not start web"
 wait_state web RUNNING || fail "web not RUNNING"
 wait_state report RUNNING || fail "report not RUNNING"
 settle
@@ -176,7 +176,7 @@ ctl ping | grep -q pong || fail "ping"
 ctl status web | grep -q "startretries=3" || fail "status detail missing keys"
 
 # ------------------------------------------------------ D. dependency stopping
-ctl stop report | grep -q "stopped report" || fail "stop report"
+ctl stop report | grep -q "stopped: report" || fail "stop report"
 wait_state web STOPPED || fail "web should stop with report"
 wait_state db STOPPED || fail "db should stop (nobody else needs it)"
 wait_state cache STOPPED || fail "cache should stop"
@@ -191,7 +191,7 @@ grep -q "web-start" "$root/var/log/svcman.log" || fail "program output not captu
 # ------------------------------------------------------- F. reread / update
 sed -i 's/web-start/web-v2/' "$root/etc/svcman/services/web.ini"
 ctl reread | grep -qE "~ web" || fail "reread should report ~ web"
-ctl update | grep -q "started web" || fail "update did not restart changed web"
+ctl update | grep -q "spawned: 'web'" || fail "update did not restart changed web"
 sleep 1
 settle
 grep -q "web-v2" "$root/var/log/svcman.log" || fail "new command not used"
@@ -204,7 +204,7 @@ stopwaitsecs=1
 EOF
 ctl reread | grep -q "+ newprog (disabled)" || fail "reread new program"
 ctl enable newprog | grep -q newprog || fail "enable newprog"
-ctl update | grep -q "started newprog" || fail "update did not start newprog"
+ctl update | grep -q "spawned: 'newprog'" || fail "update did not start newprog"
 wait_state newprog RUNNING || fail "newprog not running"
 rm -f "$root/etc/svcman/services/newprog.ini"
 ctl update | grep -q "applied 1 change" || fail "update did not remove newprog"
@@ -316,12 +316,16 @@ done
 ctl status | grep -qE "^dying +FATAL" || fail "dying should be FATAL"
 ctl status dying | grep -q "start_failures=2" || fail "dying attempts != 2"
 
-p1=$(ctl pid flappy) || fail "flappy pid"
+p1=
+for i in 1 2 3 4 5; do
+    p1=$(ctl pid flappy 2>/dev/null) && [ -n "$p1" ] && break
+    sleep 1
+done
 [ -n "$p1" ] || fail "flappy not started"
 p2=$(wait_pid_change flappy "$p1") || fail "flappy was not restarted"
 [ "$p1" != "$p2" ] || fail "flappy pid unchanged"
 settle
-grep -q "restarted flappy" "$root/var/log/svcman.log" || fail "no flappy restart log"
+grep -q "spawned: 'flappy'" "$root/var/log/svcman.log" || fail "no flappy restart log"
 
 # ---------------------------------------------------- K. abstract socket switch
 ctl shutdown >/dev/null || fail "shutdown"

@@ -48,8 +48,8 @@ p2=$("$CTL" $C pid flaky 2>/dev/null || true)
 [ -n "$p2" ] || fail "flaky was not restarted"
 [ "$p1" != "$p2" ] || fail "flaky pid did not change ($p1)"
 
-grep -q "restarted flaky" "$root/var/log/svcman.log" || fail "no restart log"
-grep -q "restarting in" "$root/var/log/svcman.log" || fail "no backoff log"
+grep -q "spawned: 'flaky'" "$root/var/log/svcman.log" || fail "no restart log"
+grep -q "exited: flaky" "$root/var/log/svcman.log" || fail "no exit log"
 
 "$CTL" $C status | grep -q "steady .*FATAL" || fail "steady should stay FATAL"
 out=$("$CTL" $C pid steady 2>/dev/null || true)
