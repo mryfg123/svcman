@@ -372,6 +372,9 @@ void sv_log_close(void);
 int  sv_log_state(void);
 void sv_log_line(cfg *c, uint16_t source, int level, const char *tag,
                  const char *msg, size_t len);
+/* same, but the record carries the child pid instead of the caller's */
+void sv_log_line_pid(cfg *c, uint16_t source, int level, uint32_t pid,
+                     const char *tag, const char *msg, size_t len);
 void log_rotate_now(const char *path, int backups);
 int  logcat_run(const char *sock_desc, int argc, char **argv);
 
