@@ -74,10 +74,12 @@ EXTRA_DIST = \
 	tests/autorestart.sh tests/startretries.sh tests/i18n.sh \
 	README.md \
 	etc/svcman.conf \
+	etc/svcmanlogd.conf \
 	examples/db.ini \
 	examples/cache.ini \
 	examples/web.ini \
 	scripts/install-demo.sh \
+	scripts/make-release.sh \
 	po/svcman.pot po/zh_CN.po po/en.po
 
 CLEANFILES = *~
