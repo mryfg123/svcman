@@ -56,6 +56,21 @@
 #define SV_DEFAULT_WANTS  PREFIX "/etc/svcman/enable-services"
 
 #define SV_PATHMAX 4096
+
+#ifndef SV_WITH_DBUS
+#define SV_WITH_DBUS 0
+#endif
+#define SV_MAX_ALLOW 16
+
+/* which bus to attach to */
+#define SV_BUS_AUTO    0
+#define SV_BUS_SYSTEM  1
+#define SV_BUS_SESSION 2
+
+/* what to do when the name is already owned */
+#define SV_DPOL_OWN     0
+#define SV_DPOL_REPLACE 1
+#define SV_DPOL_FAIL    2
 #define SV_NAME_MAX 64
 #define SV_MAX_PROGS 128
 #define SV_MAX_DEPS 16
@@ -72,7 +87,8 @@ enum {
     SV_EX_FS = 4,
     SV_EX_CANCEL = 5,
     SV_EX_NO_DAEMON = 6,
-    SV_EX_NOT_RUNNING = 7
+    SV_EX_NOT_RUNNING = 7,
+    SV_EX_NO_BUS = 8        /* dbus=true but no bus could be bound */
 };
 
 /* program states */
@@ -160,6 +176,19 @@ typedef struct cfg {
     char lang[32];                /* "auto" (default), "zh_CN", "en" */
     long minfds;
     long minprocs;
+
+    /* optional D-Bus control interface */
+    int  dbus_on;                  /* dbus=true */
+    int  dbus_bus;                 /* SV_BUS_* */
+    char dbus_name[128];           /* empty = derive */
+    char dbus_address[SV_PATHMAX]; /* bus address override (env also works) */
+    char dbus_provider[64];        /* auto | dbus-system | dbus | none */
+    int  dbus_provider_wait;       /* seconds, hard capped at 60 */
+    int  dbus_policy;              /* SV_DPOL_* */
+    int  dbus_uid_allow[SV_MAX_ALLOW];
+    int  n_dbus_uid_allow;
+    char dbus_group_allow[SV_MAX_ALLOW][64];
+    int  n_dbus_group_allow;
 
     program progs[SV_MAX_PROGS];
     int nprogs;
@@ -318,6 +347,8 @@ int  ev_init(char *err, size_t errlen);
 int  ev_add_listener(const struct sockaddr_un *sa, size_t salen, int is_abstract,
                      int sock_perm, const char *sock_group,
                      sv_conn_cb cb, void *ud, char *err, size_t errlen);
+typedef void (*sv_watch_cb)(int fd, void *ud);
+int  ev_add_watch(int fd, sv_watch_cb cb, void *ud);
 int  ev_add_tick(long ms, sv_tick_cb cb, void *ud);
 int  ev_run(void);
 void ev_break(void);
@@ -377,6 +408,25 @@ void sv_log_line_pid(cfg *c, uint16_t source, int level, uint32_t pid,
                      const char *tag, const char *msg, size_t len);
 void log_rotate_now(const char *path, int backups);
 int  logcat_run(const char *sock_desc, int argc, char **argv);
+
+/* ---- peercred.c ------------------------------------------------------ */
+/* 1 = caller may use the control interface, 0 = close the connection */
+int  sv_peer_allowed(cfg *c, int fd);
+/* same decision for an already known uid/pid (pid < 0 = unknown) */
+int  sv_caller_allowed(cfg *c, unsigned uid, int pid);
+
+/* ---- dbus.c (optional, only active when built with --enable-dbus) ---- */
+#define SV_DBUS_OFF     0
+#define SV_DBUS_OWNED   1
+#define SV_DBUS_DEGRADED 2
+int  sv_dbus_start(cfg *c, char *err, size_t errlen);  /* 0 ok, -1 fail */
+void sv_dbus_stop(void);
+int  sv_dbus_state(void);
+int  sv_dbus_fd(void);
+void sv_dbus_dispatch(void);       /* call when the fd is readable */
+void sv_dbus_set_takeover(int on); /* name rules change, see docs/dbus.md */
+const char *sv_dbus_bus_str(void); /* "system" / "session" / "-" */
+const char *sv_dbus_state_str(void);
 
 /* ---- cmd_enable.c ---------------------------------------------------- */
 int cmd_enable(cfg *c, const char *name, char *out, size_t outlen,

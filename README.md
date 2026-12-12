@@ -137,6 +137,38 @@ logfile_backups=5
 `autorestart` 接受 `yes/no`、`true/false`、`on/off`、`1/0`，默认 `no`。
 `startsecs` 取 0–3600，`startretries` 取 0–100。
 
+## D-Bus 控制面（可选）
+
+D-Bus 支持默认关闭，两处开关都要打开：编译时 `--enable-dbus`（CMake 用
+`-DSVCMAN_DBUS=ON`），配置里写 `dbus=true`。只开配置不开编译会在启动时报
+`dbus=true but this build has no D-Bus support` 并退出 8，不会静默降级。
+
+```ini
+[svcman]
+dbus=true
+dbus_bus=auto            # auto|system|session；auto 先试系统总线，再试会话总线
+dbus_name=               # 缺省 root 用 org.svcman，非 root 用 org.svcman.local.u<uid>
+dbus_policy=own          # own|replace|fail，名字被占时怎么办
+dbus_provider=auto       # auto|none|<程序名>，绑定失败时可拉起该服务接管总线
+dbus_provider_wait=10
+allow_uid=1000,1001      # 非 root 实例只认自己 uid，这里是额外放行
+allow_group=svcman
+```
+
+接口是 `org.svcman.Manager`，对象路径 `/org/svcman/Manager`：`List`（`a(ssius)`：
+名字、状态、pid、运行秒数、是否启用）、`GetPid`、`Status`、`GetFeatures`、
+`Start`/`Stop`/`Restart`/`Enable`/`Disable`/`Reread`/`Update`、`Shutdown`。
+
+`auto` 两条总线都绑不上、配置里也没有可接管的 `dbus-system`/`dbus` 服务时，进程
+以退出码 8 结束。接管模式下即使是非 root 也用裸名 `org.svcman`，地址必须私有。
+
+非 root 实例的访问控制与 socket 一致：只接受 `uid == getuid()` 的连接和调用，唯一
+例外是 `allow_uid`/`allow_group` 显式放行。`sockperm=0666` 这类含组写位或其他写位
+的权限会告警（root 实例直接拒绝）。
+
+测试用例见 `tests/dbus.sh`：自写总线配置、socket 放非标准位置，用
+`DBUS_SYSTEM_BUS_ADDRESS` 把 svcman 指过去，配置里显式 `allow_uid` 运行用户。
+
 ## 快捷命令
 
 ```sh
@@ -225,6 +257,7 @@ svcmanctl --json status | jq '.programs[] | select(.state!="RUNNING") | .name'
 | 5 | 用户未确认（未输入 y） |
 | 6 | 本体未运行 |
 | 7 | 服务未运行（`pid` 查询） |
+| 8 | `dbus=true` 但连不上总线、也接管不了（含编译未启用 D-Bus） |
 
 失败时 stdout 一定为空，信息全部写 stderr。
 
@@ -255,14 +288,23 @@ Android 的 `/system`、`/vendor`、`/data/adb` 需要 root，普通应用应把
 
 ## 测试
 
-四个脚本，参数都是 `svcman` 和 `svcmanctl` 可执行文件的绝对路径，失败即非零退出：
+八个脚本，参数都是 `svcman` 和 `svcmanctl` 可执行文件的绝对路径，失败即非零退出；
+`logd.sh` 的参数是 `svcmanlogd` 和 `svcman`。
 
 ```sh
 tests/smoke.sh        /path/svcman /path/svcmanctl   # 基本启停、递归 enable、pid 纯净
 tests/autorestart.sh  /path/svcman /path/svcmanctl   # 非零退出自动重启
 tests/startretries.sh /path/svcman /path/svcmanctl   # 启动失败重试与 startsecs
 tests/integration.sh  /path/svcman /path/svcmanctl   # 综合，覆盖全部功能
+tests/logging.sh      /path/svcman /path/svcmanctl   # 日志文件、轮转
+tests/i18n.sh         /path/svcman /path/svcmanctl   # 配置文件与 LANG 的语言选择
+tests/logd.sh         /path/svcmanlogd /path/svcman  # 共享日志环
+tests/dbus.sh         /path/svcman /path/svcmanctl   # 可选 D-Bus 控制面
 ```
+
+`dbus.sh` 自带一条私有总线（自写 `bus.conf`、socket 放非标准位置、策略里显式
+`allow_uid` 运行用户），用 `DBUS_SYSTEM_BUS_ADDRESS` 指过去；没装 `dbus-daemon` 或
+构建未启用 D-Bus 时打印 `SKIP` 并成功退出。
 
 `integration.sh` 在临时目录里造一套多服务配置（inline 程序 + `web`/`db`/`cache`/`report`
 片段 + 环依赖、悬空依赖、坏命令三类错误配置），逐项验证：

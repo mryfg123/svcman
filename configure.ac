@@ -71,6 +71,24 @@ AC_SUBST([INIH_LIBS])
 AM_CONDITIONAL([USE_INIH], [test "x$have_inih" != xno])
 AM_CONDITIONAL([INIH_BUNDLED], [test "x$have_inih" = xbundled])
 
+AC_ARG_ENABLE([dbus],
+  [AS_HELP_STRING([--enable-dbus],
+     [build the optional D-Bus control interface (default no)])],
+  [], [enable_dbus=no])
+
+have_dbus=no
+DBUS_CFLAGS=
+DBUS_LIBS=
+AS_IF([test "x$enable_dbus" = xyes], [
+  PKG_CHECK_MODULES([DBUS], [dbus-1 >= 1.10],
+    [have_dbus=yes
+     AC_DEFINE([SV_WITH_DBUS], [1], [built with the optional D-Bus interface])],
+    [AC_MSG_ERROR([--enable-dbus requested, but dbus-1 >= 1.10 was not found])])
+])
+AM_CONDITIONAL([WITH_DBUS], [test "x$have_dbus" = xyes])
+AC_SUBST([DBUS_CFLAGS])
+AC_SUBST([DBUS_LIBS])
+
 AC_CONFIG_FILES([Makefile])
 AC_OUTPUT
 
@@ -82,5 +100,8 @@ AS_IF([test "x$have_libevent" = xyes],
 AS_IF([test "x$have_inih" = xno],
       [AC_MSG_NOTICE([  ini       : builtin])],
       [AC_MSG_NOTICE([  ini       : inih ($have_inih)])])
+AS_IF([test "x$have_dbus" = xyes],
+      [AC_MSG_NOTICE([  dbus      : yes])],
+      [AC_MSG_NOTICE([  dbus      : no])])
 AC_MSG_NOTICE([  prefix    : $prefix])
 AC_MSG_NOTICE([])

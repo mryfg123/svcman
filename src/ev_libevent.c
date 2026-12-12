@@ -74,6 +74,35 @@ static void on_tick(evutil_socket_t fd, short what, void *arg)
         g_tick_cb(g_tick_ud);
 }
 
+struct sv_watch {
+    sv_watch_cb cb;
+    void *ud;
+};
+
+static void on_watch(int fd, short what, void *arg)
+{
+    struct sv_watch *w = arg;
+    (void)what;
+    if (w && w->cb)
+        w->cb(fd, w->ud);
+}
+
+int ev_add_watch(int fd, sv_watch_cb cb, void *ud)
+{
+    struct event *ev;
+    struct sv_watch *w = xmalloc(sizeof *w);
+
+    w->cb = cb;
+    w->ud = ud;
+    ev = event_new(g_base, fd, EV_READ | EV_PERSIST, on_watch, w);
+    if (!ev) {
+        free(w);
+        return -1;
+    }
+    event_add(ev, NULL);
+    return 0;
+}
+
 int ev_add_tick(long ms, sv_tick_cb cb, void *ud)
 {
     struct timeval tv;

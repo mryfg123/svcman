@@ -42,6 +42,90 @@ static void write_all(int fd, const char *buf, size_t len)
     }
 }
 
+static void inject_provider_env(program *p, const char *address)
+{
+    char item[SV_PATHMAX];
+    size_t have = strlen(p->environment);
+
+    snprintf(item, sizeof item, "%sDBUS_SYSTEM_BUS_ADDRESS=%s",
+             have ? "," : "", address);
+    if (have + strlen(item) + 1 < sizeof p->environment)
+        snprintf(p->environment + have, sizeof p->environment - have,
+                 "%s", item);
+}
+
+static void dbus_watch(int fd, void *ud)
+{
+    (void)fd;
+    (void)ud;
+    sv_dbus_dispatch();
+}
+
+/*
+ * Take over the bus when nothing answers: if the configuration carries a
+ * program named dbus-system (or dbus), start it, wait for the socket, retry.
+ * The wait is bounded on purpose; a stuck provider must not hang start-up.
+ */
+static program *provider_program(cfg *c)
+{
+    program *p = NULL;
+
+    if (strcasecmp(c->dbus_provider, "none") == 0)
+        return NULL;
+    if (strcasecmp(c->dbus_provider, "auto") == 0 ||
+        strcasecmp(c->dbus_provider, "dbus-system") == 0)
+        p = cfg_find(c, "dbus-system");
+    if (!p && (strcasecmp(c->dbus_provider, "auto") == 0 ||
+               strcasecmp(c->dbus_provider, "dbus") == 0))
+        p = cfg_find(c, "dbus");
+    if (p && !p->enabled)
+        return NULL;
+    return p;
+}
+
+static int dbus_phase(cfg *c)
+{
+    char err[512];
+    program *p;
+    int waited_ms = 0;
+    int limit_ms = c->dbus_provider_wait * 1000;
+
+    sv_dbus_set_takeover(0);
+    if (!c->dbus_on)
+        return 0;
+    if (sv_dbus_start(c, err, sizeof err) == 0)
+        return 0;
+
+    p = provider_program(c);
+    if (!p) {
+        dlog(c, T("cannot attach to D-Bus: %s"), err);
+        return -1;
+    }
+
+    sv_dbus_set_takeover(1);
+    dlog(c, T("bus unavailable, starting '%s' to take it over"), p->name);
+    if (c->dbus_address[0])
+        inject_provider_env(p, c->dbus_address);
+    {
+        char serr[256];
+        if (proc_start(c, p, serr, sizeof serr) != 0) {
+            dlog(c, T("cannot start '%s': %s"), p->name, serr);
+            return -1;
+        }
+    }
+    while (waited_ms < limit_ms) {
+        usleep(50 * 1000);
+        waited_ms += 50;
+        proc_poll(c);
+        if (p->state == ST_FATAL)
+            break;
+        if (sv_dbus_start(c, err, sizeof err) == 0)
+            return 0;
+    }
+    dlog(c, T("gave up taking over the bus: %s"), err);
+    return -1;
+}
+
 static void on_conn(int fd, void *ud)
 {
     char line[1024];
@@ -50,6 +134,21 @@ static void on_conn(int fd, void *ud)
     ssize_t n;
 
     (void)ud;
+    if (!sv_peer_allowed(&g_cfg, fd)) {
+        static time_t last;
+        static int denied;
+        time_t now = time(NULL);
+
+        denied++;
+        if (denied == 1 || now - last >= 60) {
+            dlog(&g_cfg, T("refused %d connection(s) from other uids"),
+                 denied);
+            last = now;
+            denied = 0;
+        }
+        close(fd);
+        return;
+    }
     {
         int fl = fcntl(fd, F_GETFL, 0);
         if (fl >= 0)
@@ -277,11 +376,28 @@ int main(int argc, char **argv)
         fprintf(stderr, T("svcman: %s\n"), err);
         return SV_EX_USAGE;
     }
+    if (dbus_phase(&g_cfg) != 0) {
+        unlink(g_cfg.pidfile);
+        if (g_pidfd >= 0)
+            close(g_pidfd);
+        return SV_EX_NO_BUS;
+    }
     if (ev_add_listener(&sa, salen, is_abstract, g_cfg.sock_perm,
                         g_cfg.sock_group[0] ? g_cfg.sock_group : NULL,
                         on_conn, NULL, err, sizeof err) != 0) {
         fprintf(stderr, T("svcman: %s\n"), err);
         return errno_exitcode(errno);
+    }
+    if (sv_dbus_fd() >= 0)
+        ev_add_watch(sv_dbus_fd(), dbus_watch, NULL);
+    if (g_cfg.sock_perm & 0022) {
+        if (sv_is_root)
+            dlog(&g_cfg, T("socket permission %04o lets any local user "
+                           "control this daemon, use 0600"), g_cfg.sock_perm);
+        else
+            dlog(&g_cfg, T("socket permission %04o is wider than needed; "
+                           "access is still decided by caller uid (%d) and "
+                           "allow list"), g_cfg.sock_perm, (int)getuid());
     }
     ev_add_tick(200, on_tick, NULL);
 
@@ -299,6 +415,7 @@ int main(int argc, char **argv)
     sv_runtime_active = 0;
 
     dlog(&g_cfg, T("received exit request, shutting down"));
+    sv_dbus_stop();
     proc_stop_all(&g_cfg);
     proc_drain(&g_cfg);
     sv_log_close();

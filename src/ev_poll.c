@@ -10,6 +10,26 @@ static long g_tick_ms;
 static int g_break;
 static int g_is_abstract;
 
+#define EV_MAX_WATCH 8
+static struct { int fd; sv_watch_cb cb; void *ud; } g_watch[EV_MAX_WATCH];
+static int g_nwatch;
+
+int ev_add_watch(int fd, sv_watch_cb cb, void *ud)
+{
+    int i;
+
+    for (i = 0; i < EV_MAX_WATCH; i++) {
+        if (g_watch[i].fd == 0) {
+            g_watch[i].fd = fd + 1;      /* 0 means free slot */
+            g_watch[i].cb = cb;
+            g_watch[i].ud = ud;
+            g_nwatch++;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 int ev_init(char *err, size_t errlen)
 {
     (void)err;
@@ -70,13 +90,22 @@ int ev_add_tick(long ms, sv_tick_cb cb, void *ud)
 int ev_run(void)
 {
     while (!g_break) {
-        struct pollfd pfd;
-        int rc;
+        struct pollfd pfd[1 + EV_MAX_WATCH];
+        int n = 0, i, rc;
 
-        pfd.fd = g_listen_fd;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
-        rc = poll(&pfd, 1, (int)g_tick_ms);
+        pfd[n].fd = g_listen_fd;
+        pfd[n].events = POLLIN;
+        pfd[n].revents = 0;
+        n++;
+        for (i = 0; i < EV_MAX_WATCH; i++) {
+            if (!g_watch[i].fd)
+                continue;
+            pfd[n].fd = g_watch[i].fd - 1;
+            pfd[n].events = POLLIN;
+            pfd[n].revents = 0;
+            n++;
+        }
+        rc = poll(pfd, (nfds_t)n, (int)g_tick_ms);
         if (rc < 0) {
             if (errno == EINTR) {
                 if (g_tick_cb)
@@ -85,11 +114,22 @@ int ev_run(void)
             }
             return -1;
         }
-        if (rc > 0 && (pfd.revents & POLLIN)) {
+        if (rc > 0 && (pfd[0].revents & POLLIN)) {
             int cfd = accept(g_listen_fd, NULL, NULL);
             if (cfd >= 0) {
                 fcntl(cfd, F_SETFD, FD_CLOEXEC);
                 g_conn_cb(cfd, g_conn_ud);
+            }
+        }
+        if (rc > 0) {
+            int slot = 1;
+            for (i = 0; i < EV_MAX_WATCH; i++) {
+                if (!g_watch[i].fd)
+                    continue;
+                if (pfd[slot].revents & (POLLIN | POLLHUP | POLLERR))
+                    if (g_watch[i].cb)
+                        g_watch[i].cb(g_watch[i].fd - 1, g_watch[i].ud);
+                slot++;
             }
         }
         if (g_tick_cb)

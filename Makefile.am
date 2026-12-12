@@ -14,7 +14,8 @@ AM_CPPFLAGS = \
 	-DINI_MAX_LINE=4096 \
 	-DINI_ALLOW_MULTILINE=1 \
 	$(LIBEVENT_CFLAGS) \
-	$(INIH_CFLAGS)
+	$(INIH_CFLAGS) \
+	$(DBUS_CFLAGS)
 
 COMMON_SRC = \
 	src/util.c \
@@ -44,8 +45,9 @@ else
 EV_SRC = src/ev_poll.c
 endif
 
-svcman_SOURCES = $(COMMON_SRC) $(INI_SRC) $(EV_SRC) src/main.c src/ctl.c
-svcman_LDADD = $(LIBEVENT_LIBS) $(INIH_LIBS)
+svcman_SOURCES = $(COMMON_SRC) $(INI_SRC) $(EV_SRC) src/main.c src/ctl.c \
+	src/peercred.c src/dbus.c
+svcman_LDADD = $(LIBEVENT_LIBS) $(INIH_LIBS) $(DBUS_LIBS)
 
 svcmanctl_SOURCES = $(COMMON_SRC) $(INI_SRC) src/ctl_main.c src/logcat.c
 svcmanctl_LDADD = $(INIH_LIBS)
@@ -78,7 +80,9 @@ uninstall-hook:
 EXTRA_DIST = \
 	tests/smoke.sh tests/integration.sh tests/logging.sh tests/logd.sh \
 	tests/autorestart.sh tests/startretries.sh tests/i18n.sh \
+	tests/dbus.sh \
 	README.md \
+	docs/dbus.md docs/access-control.md docs/user-session.md \
 	etc/svcman.conf \
 	etc/svcmanlogd.conf \
 	examples/db.ini \

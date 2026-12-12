@@ -16,6 +16,9 @@ msgstr "%s 已存在（takeover=off，不接管）"
 msgid "%s belongs to uid %u, not ours"
 msgstr "%s 属于用户 %u，不是本进程的"
 
+msgid "%s bus: %s"
+msgstr "%s 总线：%s"
+
 msgid "%s exists and is not a socket, leaving it"
 msgstr "%s 已存在且不是套接字，保持原样"
 
@@ -131,6 +134,9 @@ msgstr "%s：stopsignal 无法识别 '%s'"
 msgid "%s: unlink: %s"
 msgstr "%s：unlink 失败：%s"
 
+msgid "%s; %s"
+msgstr "%s；%s"
+
 msgid "../%s.ini"
 msgstr ""
 
@@ -221,14 +227,35 @@ msgstr ""
 msgid "abstract socket name too long (%zu > %zu)"
 msgstr "抽象套接字名过长（%zu > %zu）"
 
+msgid "allow_group too long"
+msgstr "allow_group 过长"
+
+msgid "allow_uid too long"
+msgstr "allow_uid 过长"
+
 msgid "already exists"
 msgstr "已存在"
 
 msgid "attached to existing ring of %llu bytes"
 msgstr "已附着到既有的 %llu 字节环形缓冲区"
 
+msgid "bad allow_uid '%s'"
+msgstr "allow_uid '%s' 无效"
+
 msgid "bad buffer_size '%s' (>= 64k)"
 msgstr "buffer_size 取值非法 '%s'（需 >= 64k）"
+
+msgid "bad dbus '%s' (expect yes/no)"
+msgstr "dbus '%s' 无效（应为 yes/no）"
+
+msgid "bad dbus_bus '%s' (auto|system|session)"
+msgstr "dbus_bus '%s' 无效（应为 auto|system|session）"
+
+msgid "bad dbus_policy '%s' (own|replace|fail)"
+msgstr "dbus_policy '%s' 无效（应为 own|replace|fail）"
+
+msgid "bad dbus_provider_wait '%s' (1..60)"
+msgstr "dbus_provider_wait '%s' 无效（应为 1..60）"
 
 msgid "bad disk backups '%s'"
 msgstr "disk backups 取值非法 '%s'"
@@ -286,15 +313,27 @@ msgstr "绑定 %s 失败：%s"
 msgid "bootstrap"
 msgstr "引导"
 
+msgid "bus unavailable, starting '%s' to take it over"
+msgstr "总线不可用，启动 '%s' 以接管总线"
+
 msgid "canceled\n"
 msgstr ""
 "已取消\n"
 
+msgid "cannot attach to D-Bus: %s"
+msgstr "无法连接 D-Bus：%s"
+
 msgid "cannot disable inline program '%s'; move it to %s/%s.ini"
 msgstr "无法禁用写在主配置里的服务 '%s'；请移到 %s/%s.ini"
 
+msgid "cannot get bus file descriptor"
+msgstr "无法获取总线文件描述符"
+
 msgid "cannot open %s: %s"
 msgstr "无法打开 %s：%s"
+
+msgid "cannot start '%s': %s"
+msgstr "无法启动 '%s'：%s"
 
 msgid "cannot take over %s: %s"
 msgstr "无法接管 %s：%s"
@@ -329,6 +368,9 @@ msgstr "转入后台运行"
 
 msgid "dbg drain %s: bytes=%ld lines=%ld linelen=%zu n=%zd\n"
 msgstr ""
+
+msgid "dbus=true but this build has no D-Bus support"
+msgstr "dbus=true，但本次构建未启用 D-Bus 支持"
 
 msgid "degraded"
 msgstr "降级"
@@ -381,6 +423,9 @@ msgstr "文件系统不支持符号链接"
 msgid "ftruncate %s: %s"
 msgstr "ftruncate %s 失败：%s"
 
+msgid "gave up taking over the bus: %s"
+msgstr "放弃接管总线：%s"
+
 msgid "gave up: %s entered FATAL state, too many start retries too quickly"
 msgstr "放弃: %s 进入 FATAL 状态，启动重试过于频繁"
 
@@ -412,6 +457,12 @@ msgstr "缺少服务名"
 msgid "mmap %s: %s"
 msgstr "mmap %s 失败：%s"
 
+msgid "name %s: %s"
+msgstr "名称 %s：%s"
+
+msgid "name %s: already owned"
+msgstr "名称 %s：已被占用"
+
 msgid "no"
 msgstr "否"
 
@@ -421,6 +472,9 @@ msgstr "设备空间不足"
 msgid "no such file or directory"
 msgstr "文件或目录不存在"
 
+msgid "off"
+msgstr "未启用"
+
 msgid "ok state=%s listen=%s listen_fd=%d ring=%llu used=%llu dropped=%llu lost=%llu clients=%d\n"
 msgstr ""
 "ok 状态=%s 监听=%s 监听句柄=%d 环形=%llu 已用=%llu 丢弃=%llu 丢失=%llu 客户端=%d\n"
@@ -428,6 +482,9 @@ msgstr ""
 msgid "out of memory\n"
 msgstr ""
 "内存不足\n"
+
+msgid "owned"
+msgstr "已持有"
 
 msgid "path too long"
 msgstr "路径过长"
@@ -444,6 +501,9 @@ msgstr "文件系统只读"
 msgid "received exit request, shutting down"
 msgstr "收到退出请求，正在关闭"
 
+msgid "refused %d connection(s) from other uids"
+msgstr "已拒绝 %d 个来自其他用户（uid）的连接"
+
 msgid "service not running: %s"
 msgstr "服务未运行：%s"
 
@@ -456,12 +516,14 @@ msgstr "正在退出"
 msgid "socket path too long (%zu > %zu)"
 msgstr "套接字路径过长（%zu > %zu）"
 
+msgid "socket permission %04o is wider than needed; access is still decided by caller uid (%d) and allow list"
+msgstr "套接字权限 %04o 超出所需；访问仍由调用者 uid（%d）与 allow 列表裁决"
+
+msgid "socket permission %04o lets any local user control this daemon, use 0600"
+msgstr "套接字权限 %04o 允许任何本地用户控制本守护进程，请使用 0600"
+
 msgid "socket: %s"
 msgstr "套接字：%s"
-
-msgid "spawned: '%s'\n"
-msgstr ""
-"已启动: '%s'\n"
 
 msgid "spawned: '%s' with pid %d"
 msgstr "已启动: '%s' pid %d"
@@ -469,6 +531,10 @@ msgstr "已启动: '%s' pid %d"
 msgid "spawned: '%s' with pid %d\n"
 msgstr ""
 "已启动: '%s' pid %d\n"
+
+msgid "spawned: '%s'\n"
+msgstr ""
+"已启动: '%s'\n"
 
 msgid "spawnerr: %s"
 msgstr "启动失败: %s"
@@ -479,12 +545,12 @@ msgstr "已启动，环形=%luk，套接字=%s，落盘=%s/%s"
 msgid "stat %s: %s"
 msgstr "stat %s 失败：%s"
 
+msgid "stopped: %s (%s; expected)"
+msgstr "已停止: %s (%s；按预期)"
+
 msgid "stopped: %s\n"
 msgstr ""
 "已停止: %s\n"
-
-msgid "stopped: %s (%s; expected)"
-msgstr "已停止: %s (%s；按预期)"
 
 msgid "success: %s entered RUNNING state, process has stayed up for > than %d seconds (startsecs)"
 msgstr "成功: %s 进入 RUNNING 状态，已稳定运行超过 %d 秒 (startsecs)"
@@ -574,6 +640,12 @@ msgstr ""
 msgid "too many [route:] sections (max %d)"
 msgstr "[route:] 段过多（上限 %d）"
 
+msgid "too many allow_group entries (max %d)"
+msgstr "allow_group 条目过多（上限 %d）"
+
+msgid "too many allow_uid entries (max %d)"
+msgstr "allow_uid 条目过多（上限 %d）"
+
 msgid "too many enable_dir entries (max %d)"
 msgstr "enable_dir 条目过多（上限 %d）"
 
@@ -639,4 +711,3 @@ msgstr "写入 %s 失败：%s"
 
 msgid "yes"
 msgstr "是"
-

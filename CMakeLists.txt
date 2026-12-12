@@ -6,6 +6,8 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 set(SVCMAN_EVENTCORE "AUTO" CACHE STRING "event loop backend: AUTO, LIBEVENT or POLL")
 set_property(CACHE SVCMAN_EVENTCORE PROPERTY STRINGS AUTO LIBEVENT POLL)
+set(SVCMAN_DBUS "OFF" CACHE STRING "optional D-Bus control interface: OFF or ON")
+set_property(CACHE SVCMAN_DBUS PROPERTY STRINGS OFF ON)
 set(SVCMAN_INI "AUTO" CACHE STRING "INI parser: AUTO, INIH or BUILTIN")
 set_property(CACHE SVCMAN_INI PROPERTY STRINGS AUTO INIH BUILTIN)
 
@@ -76,6 +78,37 @@ if(SVCMAN_INI MATCHES "AUTO|INIH")
   endif()
 endif()
 
+# ---------------------------------------------------------------- dbus
+set(DBUS_LIBS "")
+set(DBUS_CFLAGS "")
+set(WITH_DBUS 0)
+if(SVCMAN_DBUS MATCHES "ON")
+  find_package(PkgConfig QUIET)
+  if(PKG_CONFIG_FOUND)
+    pkg_check_modules(DBUS1 QUIET dbus-1)
+  endif()
+  if(DBUS1_FOUND)
+    set(DBUS_LIBS ${DBUS1_LIBRARIES})
+    set(DBUS_CFLAGS ${DBUS1_CFLAGS})
+    set(DBUS_LIB_DIRS ${DBUS1_LIBRARY_DIRS})
+    include_directories(${DBUS1_INCLUDE_DIRS})
+    set(WITH_DBUS 1)
+  else()
+    find_path(DBUS_INCLUDE_DIR dbus/dbus.h)
+    find_library(DBUS_LIBRARY NAMES dbus-1)
+    if(DBUS_INCLUDE_DIR AND DBUS_LIBRARY)
+      set(DBUS_CFLAGS "-I${DBUS_INCLUDE_DIR}")
+      set(DBUS_LIBS ${DBUS_LIBRARY})
+      set(WITH_DBUS 1)
+    else()
+      message(FATAL_ERROR "SVCMAN_DBUS=ON but dbus-1 was not found")
+    endif()
+  endif()
+  message(STATUS "svcman: dbus = yes")
+else()
+  message(STATUS "svcman: dbus = no")
+endif()
+
 # ---------------------------------------------------------------- targets
 set(COMMON_SRC
   src/util.c
@@ -92,12 +125,15 @@ set(COMMON_SRC
 set(SVCMAN_DEFS
   PREFIX="${CMAKE_INSTALL_PREFIX}"
   SVCMAN_VERSION="${PROJECT_VERSION}"
+  SV_WITH_DBUS=${WITH_DBUS}
   INI_MAX_LINE=4096
   INI_ALLOW_MULTILINE=1)
 
 add_executable(svcman
   src/main.c
   src/ctl.c
+  src/peercred.c
+  src/dbus.c
   ${COMMON_SRC}
   ${INI_SRC}
   ${EV_SRC})
@@ -106,9 +142,9 @@ target_include_directories(svcman PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/third_party/inih"
   ${INIH_INCLUDE_DIR})
 target_compile_definitions(svcman PRIVATE ${SVCMAN_DEFS})
-target_compile_options(svcman PRIVATE ${EV_CFLAGS})
+target_compile_options(svcman PRIVATE ${EV_CFLAGS} ${DBUS_CFLAGS})
 target_link_directories(svcman PRIVATE ${EV_LIB_DIRS})
-target_link_libraries(svcman PRIVATE ${EV_LIBS} ${INI_LIBS})
+target_link_libraries(svcman PRIVATE ${EV_LIBS} ${INI_LIBS} ${DBUS_LIBS})
 
 add_executable(svcmanctl
   src/ctl_main.c
@@ -120,7 +156,7 @@ target_include_directories(svcmanctl PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/third_party/inih"
   ${INIH_INCLUDE_DIR})
 target_compile_definitions(svcmanctl PRIVATE ${SVCMAN_DEFS})
-target_link_libraries(svcmanctl PRIVATE ${INI_LIBS})
+target_link_libraries(svcmanctl PRIVATE ${INI_LIBS} ${DBUS_LIBS})
 
 add_executable(svcmanlogd
   src/logd.c

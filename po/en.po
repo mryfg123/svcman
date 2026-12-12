@@ -15,6 +15,9 @@ msgstr ""
 msgid "%s belongs to uid %u, not ours"
 msgstr ""
 
+msgid "%s bus: %s"
+msgstr ""
+
 msgid "%s exists and is not a socket, leaving it"
 msgstr ""
 
@@ -126,6 +129,9 @@ msgstr ""
 msgid "%s: unlink: %s"
 msgstr ""
 
+msgid "%s; %s"
+msgstr ""
+
 msgid "../%s.ini"
 msgstr ""
 
@@ -204,13 +210,34 @@ msgstr ""
 msgid "abstract socket name too long (%zu > %zu)"
 msgstr ""
 
+msgid "allow_group too long"
+msgstr ""
+
+msgid "allow_uid too long"
+msgstr ""
+
 msgid "already exists"
 msgstr ""
 
 msgid "attached to existing ring of %llu bytes"
 msgstr ""
 
+msgid "bad allow_uid '%s'"
+msgstr ""
+
 msgid "bad buffer_size '%s' (>= 64k)"
+msgstr ""
+
+msgid "bad dbus '%s' (expect yes/no)"
+msgstr ""
+
+msgid "bad dbus_bus '%s' (auto|system|session)"
+msgstr ""
+
+msgid "bad dbus_policy '%s' (own|replace|fail)"
+msgstr ""
+
+msgid "bad dbus_provider_wait '%s' (1..60)"
 msgstr ""
 
 msgid "bad disk backups '%s'"
@@ -267,13 +294,25 @@ msgstr ""
 msgid "bootstrap"
 msgstr ""
 
+msgid "bus unavailable, starting '%s' to take it over"
+msgstr ""
+
 msgid "canceled\n"
+msgstr ""
+
+msgid "cannot attach to D-Bus: %s"
 msgstr ""
 
 msgid "cannot disable inline program '%s'; move it to %s/%s.ini"
 msgstr ""
 
+msgid "cannot get bus file descriptor"
+msgstr ""
+
 msgid "cannot open %s: %s"
+msgstr ""
+
+msgid "cannot start '%s': %s"
 msgstr ""
 
 msgid "cannot take over %s: %s"
@@ -307,6 +346,9 @@ msgid "daemonizing the svcman process"
 msgstr ""
 
 msgid "dbg drain %s: bytes=%ld lines=%ld linelen=%zu n=%zd\n"
+msgstr ""
+
+msgid "dbus=true but this build has no D-Bus support"
 msgstr ""
 
 msgid "degraded"
@@ -360,6 +402,9 @@ msgstr ""
 msgid "ftruncate %s: %s"
 msgstr ""
 
+msgid "gave up taking over the bus: %s"
+msgstr ""
+
 msgid "gave up: %s entered FATAL state, too many start retries too quickly"
 msgstr ""
 
@@ -390,6 +435,12 @@ msgstr ""
 msgid "mmap %s: %s"
 msgstr ""
 
+msgid "name %s: %s"
+msgstr ""
+
+msgid "name %s: already owned"
+msgstr ""
+
 msgid "no"
 msgstr ""
 
@@ -399,10 +450,16 @@ msgstr ""
 msgid "no such file or directory"
 msgstr ""
 
+msgid "off"
+msgstr ""
+
 msgid "ok state=%s listen=%s listen_fd=%d ring=%llu used=%llu dropped=%llu lost=%llu clients=%d\n"
 msgstr ""
 
 msgid "out of memory\n"
+msgstr ""
+
+msgid "owned"
 msgstr ""
 
 msgid "path too long"
@@ -420,6 +477,9 @@ msgstr ""
 msgid "received exit request, shutting down"
 msgstr ""
 
+msgid "refused %d connection(s) from other uids"
+msgstr ""
+
 msgid "service not running: %s"
 msgstr ""
 
@@ -432,16 +492,22 @@ msgstr ""
 msgid "socket path too long (%zu > %zu)"
 msgstr ""
 
-msgid "socket: %s"
+msgid "socket permission %04o is wider than needed; access is still decided by caller uid (%d) and allow list"
 msgstr ""
 
-msgid "spawned: '%s'\n"
+msgid "socket permission %04o lets any local user control this daemon, use 0600"
+msgstr ""
+
+msgid "socket: %s"
 msgstr ""
 
 msgid "spawned: '%s' with pid %d"
 msgstr ""
 
 msgid "spawned: '%s' with pid %d\n"
+msgstr ""
+
+msgid "spawned: '%s'\n"
 msgstr ""
 
 msgid "spawnerr: %s"
@@ -453,10 +519,10 @@ msgstr ""
 msgid "stat %s: %s"
 msgstr ""
 
-msgid "stopped: %s\n"
+msgid "stopped: %s (%s; expected)"
 msgstr ""
 
-msgid "stopped: %s (%s; expected)"
+msgid "stopped: %s\n"
 msgstr ""
 
 msgid "success: %s entered RUNNING state, process has stayed up for > than %d seconds (startsecs)"
@@ -528,6 +594,12 @@ msgstr ""
 msgid "too many [route:] sections (max %d)"
 msgstr ""
 
+msgid "too many allow_group entries (max %d)"
+msgstr ""
+
+msgid "too many allow_uid entries (max %d)"
+msgstr ""
+
 msgid "too many enable_dir entries (max %d)"
 msgstr ""
 
@@ -575,4 +647,3 @@ msgstr ""
 
 msgid "yes"
 msgstr ""
-

@@ -33,6 +33,11 @@ void cfg_defaults(cfg *c)
     c->nenable_dirs = 1;
     c->minfds = 1024;
     c->minprocs = 200;
+    c->dbus_on = 0;
+    c->dbus_bus = SV_BUS_AUTO;
+    snprintf(c->dbus_provider, sizeof c->dbus_provider, "%s", "auto");
+    c->dbus_provider_wait = 10;
+    c->dbus_policy = SV_DPOL_OWN;
 }
 
 program *cfg_find(cfg *c, const char *name)
@@ -298,6 +303,94 @@ static int read_global(cfg *c, ini_doc *d, char *err, size_t errlen)
         copy_trim(c->lang, sizeof c->lang, v);
     if ((v = ini_get(d, "svcman", "log_socket")))
         copy_trim(c->log_socket, sizeof c->log_socket, v);
+    if ((v = ini_get(d, "svcman", "dbus"))) {
+        int b = parse_bool(v);
+        if (b < 0) {
+            snprintf(err, errlen, T("bad dbus '%s' (expect yes/no)"), v);
+            return -1;
+        }
+        c->dbus_on = b;
+    }
+    if ((v = ini_get(d, "svcman", "dbus_bus"))) {
+        if (strcasecmp(v, "auto") == 0)
+            c->dbus_bus = SV_BUS_AUTO;
+        else if (strcasecmp(v, "system") == 0)
+            c->dbus_bus = SV_BUS_SYSTEM;
+        else if (strcasecmp(v, "session") == 0)
+            c->dbus_bus = SV_BUS_SESSION;
+        else {
+            snprintf(err, errlen, T("bad dbus_bus '%s' (auto|system|session)"), v);
+            return -1;
+        }
+    }
+    if ((v = ini_get(d, "svcman", "dbus_name")))
+        copy_trim(c->dbus_name, sizeof c->dbus_name, v);
+    if ((v = ini_get(d, "svcman", "dbus_address")))
+        copy_trim(c->dbus_address, sizeof c->dbus_address, v);
+    if ((v = ini_get(d, "svcman", "dbus_provider")))
+        copy_trim(c->dbus_provider, sizeof c->dbus_provider, v);
+    if ((v = ini_get(d, "svcman", "dbus_provider_wait"))) {
+        long n = strtol(v, NULL, 10);
+        if (n < 1 || n > 60) {
+            snprintf(err, errlen, T("bad dbus_provider_wait '%s' (1..60)"), v);
+            return -1;
+        }
+        c->dbus_provider_wait = (int)n;
+    }
+    if ((v = ini_get(d, "svcman", "dbus_policy"))) {
+        if (strcasecmp(v, "own") == 0)
+            c->dbus_policy = SV_DPOL_OWN;
+        else if (strcasecmp(v, "replace") == 0)
+            c->dbus_policy = SV_DPOL_REPLACE;
+        else if (strcasecmp(v, "fail") == 0)
+            c->dbus_policy = SV_DPOL_FAIL;
+        else {
+            snprintf(err, errlen, T("bad dbus_policy '%s' (own|replace|fail)"), v);
+            return -1;
+        }
+    }
+    /* allow_uid / allow_group are repeatable */
+    if ((v = ini_get(d, "svcman", "allow_uid"))) {
+        char tmp[512];
+        char *tok, *save = NULL;
+        if (copy_trim(tmp, sizeof tmp, v) != 0) {
+            snprintf(err, errlen, T("allow_uid too long"));
+            return -1;
+        }
+        for (tok = strtok_r(tmp, ", ", &save); tok;
+             tok = strtok_r(NULL, ", ", &save)) {
+            long uid = strtol(tok, NULL, 10);
+            if (uid < 0 || uid > 0x7fffffffL) {
+                snprintf(err, errlen, T("bad allow_uid '%s'"), tok);
+                return -1;
+            }
+            if (c->n_dbus_uid_allow >= SV_MAX_ALLOW) {
+                snprintf(err, errlen, T("too many allow_uid entries (max %d)"),
+                         SV_MAX_ALLOW);
+                return -1;
+            }
+            c->dbus_uid_allow[c->n_dbus_uid_allow++] = (int)uid;
+        }
+    }
+    if ((v = ini_get(d, "svcman", "allow_group"))) {
+        char tmp[512];
+        char *tok, *save = NULL;
+        if (copy_trim(tmp, sizeof tmp, v) != 0) {
+            snprintf(err, errlen, T("allow_group too long"));
+            return -1;
+        }
+        for (tok = strtok_r(tmp, ", ", &save); tok;
+             tok = strtok_r(NULL, ", ", &save)) {
+            if (c->n_dbus_group_allow >= SV_MAX_ALLOW) {
+                snprintf(err, errlen, T("too many allow_group entries (max %d)"),
+                         SV_MAX_ALLOW);
+                return -1;
+            }
+            snprintf(c->dbus_group_allow[c->n_dbus_group_allow],
+                     sizeof c->dbus_group_allow[0], "%s", tok);
+            c->n_dbus_group_allow++;
+        }
+    }
     if ((v = ini_get(d, "svcman", "logfile")))
         copy_trim(c->logfile, sizeof c->logfile, v);
     if ((v = ini_get(d, "svcman", "program_dir")) &&
