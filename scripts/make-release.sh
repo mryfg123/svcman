@@ -73,7 +73,7 @@ tar xzf "$outdir/$name.tar.gz" -C "$verify"
 ) || { echo "make-release: tarball does not build without autotools" >&2; exit 1; }
 
 prefix=$verify/prefix
-for t in smoke integration logging logd autorestart startretries i18n; do
+for t in smoke integration logging logd autorestart startretries i18n dbus; do
     printf '  %-12s ' "$t"
     if [ "$t" = logd ]; then
         "$verify/$name/tests/logd.sh" "$prefix/bin/svcmanlogd" "$prefix/bin/svcman" 2>&1 | tail -1
@@ -81,6 +81,26 @@ for t in smoke integration logging logd autorestart startretries i18n; do
         "$verify/$name/tests/$t.sh" "$prefix/bin/svcman" "$prefix/bin/svcmanctl" 2>&1 | tail -1
     fi
 done
+
+# The optional D-Bus path is a separate build: the default one above proves the
+# stub stays linkable without libdbus.
+if pkg-config --exists dbus-1 2>/dev/null && command -v dbus-daemon >/dev/null 2>&1; then
+    (
+        cd "$verify/$name"
+        mkdir -p bd
+        cd bd
+        PATH="$verify/bin:$PATH" ../configure --enable-dbus \
+            --prefix="$verify/prefix-dbus" >/dev/null
+        PATH="$verify/bin:$PATH" make -j4 >/dev/null
+        PATH="$verify/bin:$PATH" make install >/dev/null
+    ) || { echo "make-release: --enable-dbus build failed" >&2; exit 1; }
+    printf '  %-12s ' dbus-build
+    "$verify/$name/tests/dbus.sh" "$verify/prefix-dbus/bin/svcman" \
+        "$verify/prefix-dbus/bin/svcmanctl" 2>&1 | tail -1
+else
+    printf '  %-12s ' dbus-build
+    echo "skipped (no dbus-1 or dbus-daemon)"
+fi
 
 echo "make-release: $outdir/$name.tar.gz"
 cat "$outdir/$name.tar.gz.sha256"
