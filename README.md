@@ -169,6 +169,25 @@ allow_group=svcman
 测试用例见 `tests/dbus.sh`：自写总线配置、socket 放非标准位置，用
 `DBUS_SYSTEM_BUS_ADDRESS` 把 svcman 指过去，配置里显式 `allow_uid` 运行用户。
 
+## 内置服务配置（sshd、nginx）
+
+源码 `etc/templates/` 带两份模板。安装时由 `scripts/install-service-configs.sh` 处理：检测到
+对应程序存在，才用 sed 把占位符替换成实际路径并拷贝到
+`<prefix>/etc/svcman/services/<name>.ini`；程序不存在则跳过并打印一行提示，不会装一份
+半截配置。
+
+| 占位符 | 替换为 |
+|---|---|
+| `@SSHD@`、`@NGINX@` | 程序路径，`command -v` 检测，也可用 `--sshd`/`--nginx` 或环境变量 `SSHD`/`NGINX` 指定 |
+| `@SSHD_CONF@` | `/etc/ssh/sshd_config` 存在则用它，否则 `<prefix>/etc/ssh/sshd_config` |
+| `@NGINX_CONF@` | 优先取 `nginx -V` 里的 `--conf-path=`，其次 `/etc/nginx/nginx.conf`，再退到 `<prefix>/etc/nginx/nginx.conf` |
+| `@PREFIX@`、`@ETCDIR@` | 安装前缀与 `<prefix>/etc` |
+
+两份片段都以前台方式运行并开启 `autorestart=yes`：sshd 用 `-D -e -f`，nginx 用
+`-g "daemon off;"` 且 `stopsignal=QUIT`。安装只拷贝、不启用，由
+`svcmanctl enable sshd` / `svcmanctl enable nginx` 决定是否随守护进程启动。
+`DESTDIR` 打包或交叉安装时请显式传 `--sshd`/`--nginx`（或环境变量），避免按构建机来猜。
+
 ## 快捷命令
 
 ```sh
@@ -288,7 +307,7 @@ Android 的 `/system`、`/vendor`、`/data/adb` 需要 root，普通应用应把
 
 ## 测试
 
-八个脚本，参数都是 `svcman` 和 `svcmanctl` 可执行文件的绝对路径，失败即非零退出；
+九个脚本，参数都是 `svcman` 和 `svcmanctl` 可执行文件的绝对路径，失败即非零退出；
 `logd.sh` 的参数是 `svcmanlogd` 和 `svcman`。
 
 ```sh
@@ -300,6 +319,7 @@ tests/logging.sh      /path/svcman /path/svcmanctl   # 日志文件、轮转
 tests/i18n.sh         /path/svcman /path/svcmanctl   # 配置文件与 LANG 的语言选择
 tests/logd.sh         /path/svcmanlogd /path/svcman  # 共享日志环
 tests/dbus.sh         /path/svcman /path/svcmanctl   # 可选 D-Bus 控制面
+tests/builtin-services.sh /path/svcman /path/svcmanctl # 内置 sshd/nginx 片段安装
 ```
 
 `dbus.sh` 自带一条私有总线（自写 `bus.conf`、socket 放非标准位置、策略里显式

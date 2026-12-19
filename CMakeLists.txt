@@ -184,6 +184,16 @@ install(FILES
   examples/cache.ini
   examples/web.ini
   DESTINATION share/svcman/examples)
+install(CODE "
+  execute_process(
+    COMMAND sh \"${CMAKE_CURRENT_SOURCE_DIR}/scripts/install-service-configs.sh\"
+            --prefix \"${CMAKE_INSTALL_PREFIX}\"
+            --destdir \"\$ENV{DESTDIR}\"
+            --src \"${CMAKE_CURRENT_SOURCE_DIR}/etc/templates\"
+    RESULT_VARIABLE rc)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR \"install-service-configs.sh failed\")
+  endif()")
 install(FILES README.md DESTINATION share/doc/svcman)
 install(FILES po/zh_CN.po DESTINATION share/locale/zh_CN/LC_MESSAGES
   RENAME svcman.po)

@@ -72,6 +72,9 @@ install-data-hook:
 	$(MKDIR_P) $(DESTDIR)$(localedir)/en/LC_MESSAGES
 	$(INSTALL_DATA) $(srcdir)/po/zh_CN.po $(DESTDIR)$(localedir)/zh_CN/LC_MESSAGES/svcman.po
 	$(INSTALL_DATA) $(srcdir)/po/en.po $(DESTDIR)$(localedir)/en/LC_MESSAGES/svcman.po
+	$(SHELL) $(abs_srcdir)/scripts/install-service-configs.sh \
+		--prefix "$(prefix)" --destdir "$(DESTDIR)" \
+		--src "$(abs_srcdir)/etc/templates"
 
 uninstall-hook:
 	-rmdir $(DESTDIR)$(prefix)/etc/svcman/services 2>/dev/null || true
@@ -80,15 +83,17 @@ uninstall-hook:
 EXTRA_DIST = \
 	tests/smoke.sh tests/integration.sh tests/logging.sh tests/logd.sh \
 	tests/autorestart.sh tests/startretries.sh tests/i18n.sh \
-	tests/dbus.sh \
+	tests/dbus.sh tests/builtin-services.sh \
 	README.md \
 	docs/dbus.md docs/access-control.md docs/user-session.md \
 	etc/svcman.conf \
 	etc/svcmanlogd.conf \
+	etc/templates/sshd.ini etc/templates/nginx.ini \
 	examples/db.ini \
 	examples/cache.ini \
 	examples/web.ini \
 	scripts/install-demo.sh \
+	scripts/install-service-configs.sh \
 	scripts/make-release.sh \
 	po/svcman.pot po/zh_CN.po po/en.po \
 	third_party/inih/LICENSE.txt
