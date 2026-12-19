@@ -76,10 +76,15 @@ prefix=$verify/prefix
 for t in smoke integration logging logd autorestart startretries i18n dbus; do
     printf '  %-12s ' "$t"
     if [ "$t" = logd ]; then
-        "$verify/$name/tests/logd.sh" "$prefix/bin/svcmanlogd" "$prefix/bin/svcman" 2>&1 | tail -1
+        line=$("$verify/$name/tests/logd.sh" "$prefix/bin/svcmanlogd" "$prefix/bin/svcman" 2>&1 | tail -1) || true
     else
-        "$verify/$name/tests/$t.sh" "$prefix/bin/svcman" "$prefix/bin/svcmanctl" 2>&1 | tail -1
+        line=$("$verify/$name/tests/$t.sh" "$prefix/bin/svcman" "$prefix/bin/svcmanctl" 2>&1 | tail -1) || true
     fi
+    echo "$line"
+    case $line in
+        *OK*|PASS*|SKIP*) ;;
+        *) echo "make-release: suite $t failed" >&2; exit 1 ;;
+    esac
 done
 
 # The optional D-Bus path is a separate build: the default one above proves the

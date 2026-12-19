@@ -98,16 +98,20 @@ env DBUS_SYSTEM_BUS_ADDRESS=$addr "$SVCMAN" $C --non-root \
 dpid=$!
 i=0
 while [ ! -S "$root/var/run/svcman.sock" ]; do
+    # a build without libdbus refuses dbus=true and exits 8 before listening:
+    # that is a skip, not a failure, and the socket will never appear
+    if ! kill -0 "$dpid" 2>/dev/null; then
+        if grep -q "no D-Bus support" "$root/daemon.out"; then
+            echo "SKIP: this build has no D-Bus support"
+            exit 0
+        fi
+        cat "$root/daemon.out" >&2
+        fail "svcman exited before listening"
+    fi
     i=$((i + 1))
     [ "$i" -gt 100 ] && { cat "$root/daemon.out" >&2; fail "svcman did not start"; }
     sleep 0.1
 done
-
-# a build without libdbus must say so instead of pretending
-if grep -q "no D-Bus support" "$root/daemon.out"; then
-    echo "SKIP: this build has no D-Bus support"
-    exit 0
-fi
 
 # wide socket permissions must be reported: 0666 either trips the root-only
 # escalation error or the non-root warning, never passes silently
