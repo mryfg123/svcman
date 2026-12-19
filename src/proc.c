@@ -246,6 +246,16 @@ int proc_start(cfg *c, program *p, char *err, size_t errlen)
         snprintf(err, errlen, T("%s: already running (pid %d)"), p->name, (int)p->pid);
         return 1;
     }
+    if (p->nlistens > 0 && sv_listen_any_active(p)) {
+        p->state = ST_BLOCKED;
+        p->restart_at = 0;
+        p->listen_killed = 0;
+        snprintf(p->err, sizeof p->err, T("listen address already in use"));
+        proc_note_level(c, p, 4, T("blocked: %s listen address is already in use"),
+                        p->name);
+        snprintf(err, errlen, T("%s: listen address already in use"), p->name);
+        return -2;
+    }
     if (pipe(lp) != 0) {
         snprintf(err, errlen, T("%s: pipe: %s"), p->name, strerror(errno));
         return -1;
@@ -308,6 +318,8 @@ int proc_start(cfg *c, program *p, char *err, size_t errlen)
     p->launched_at = now_sec();
     p->started_at = p->launched_at;
     p->exit_status = 0;
+    p->listen_killed = 0;
+    p->err[0] = '\0';
     p->start_attempts++;
     proc_note(c, p, T("spawned: '%s' with pid %d"), p->name, (int)pid);
     return 0;
@@ -397,7 +409,11 @@ int proc_start_tree(cfg *c, program *root, char *out, size_t outlen,
         int rc;
 
         if (p->pid > 0) {
-            if (p->state == ST_STARTING && now_sec() - p->launched_at >= 1)
+            /* legacy fast-path for startsecs services only: a listen= service
+             * must wait for its addresses (or the timeout kill), never be
+             * forced to RUNNING just because someone called start again */
+            if (p->nlistens == 0 && p->state == ST_STARTING &&
+                now_sec() - p->launched_at >= 1)
                 p->state = ST_RUNNING;
             continue;
         }
@@ -405,6 +421,13 @@ int proc_start_tree(cfg *c, program *root, char *out, size_t outlen,
         p->start_failures = 0;
         p->restart_at = 0;
         rc = proc_start(c, p, sub, sizeof sub);
+        if (rc == -2) {                 /* held in BLOCKED, do not overwrite */
+            snprintf(err, errlen, "%s", sub);
+            if (p != root)
+                snprintf(err, errlen, T("dependency %s is blocked: %s"),
+                         p->name, sub);
+            return -1;
+        }
         if (rc != 0) {
             p->state = (p == root) ? ST_DEP_FAIL : ST_FATAL;
             snprintf(err, errlen, "%s", sub);
@@ -475,41 +498,41 @@ static void schedule_restart(cfg *c, program *p, long now, uint32_t cpid)
     }
 }
 
-void proc_poll(cfg *c)
+/* Reap every exited child, whoever it is. The SIGCHLD self-pipe (reap.c)
+ * calls this from the event loop and proc_poll() calls it again on every
+ * tick as a safety net, so no child can stay a zombie: a pid that matches
+ * no program (an orphaned grandchild adopted through the child subreaper,
+ * or a process that was already written off) is collected here as well. */
+int proc_reap(cfg *c)
 {
-    int i;
+    int reaped = 0;
     long now = now_sec();
-
-    for (i = 0; i < c->nprogs; i++) {
-        program *p = &c->progs[i];
-        if (p->state == ST_STARTING && p->pid > 0 &&
-            now - p->launched_at >= p->startsecs && kill(p->pid, 0) == 0) {
-            p->state = ST_RUNNING;
-            p->start_failures = 0;
-            proc_note(c, p, T("success: %s entered RUNNING state, process has "
-                              "stayed up for > than %d seconds (startsecs)"),
-                      p->name, (int)p->startsecs);
-        }
-        if (p->state == ST_RUNNING && p->backoff_delay > 0 &&
-            now - p->launched_at >= 10)
-            p->backoff_delay = 0;      /* stable run: reset the backoff */
-    }
 
     for (;;) {
         int st = 0;
-        pid_t pid = waitpid(-1, &st, WNOHANG);
+        pid_t pid;
         program *p = NULL;
         int k, prev;
 
+        pid = waitpid(-1, &st, WNOHANG);
+        if (pid < 0 && errno == EINTR)
+            continue;
         if (pid <= 0)
             break;
+        reaped++;
         for (k = 0; k < c->nprogs; k++)
             if (c->progs[k].pid == pid) {
                 p = &c->progs[k];
                 break;
             }
-        if (!p)
+        if (!p) {
+            char d[64];
+            int code = WIFEXITED(st) ? WEXITSTATUS(st)
+                     : WIFSIGNALED(st) ? -WTERMSIG(st) : -1;
+            dlog(c, T("reaped stray child pid %d (%s)"), (int)pid,
+                 exit_desc(code, d, sizeof d));
             continue;
+        }
 
         prev = p->state;
         {
@@ -534,6 +557,9 @@ void proc_poll(cfg *c)
             continue;
         }
         if (prev == ST_STARTING) {         /* died before reaching RUNNING */
+            int listen_timeout = p->listen_killed;
+
+            p->listen_killed = 0;
             p->start_failures++;
             if (sv_runtime_active && p->startretries > 0 &&
                 p->start_failures <= p->startretries) {
@@ -542,10 +568,16 @@ void proc_poll(cfg *c)
                 if (p->backoff_delay > 30)
                     p->backoff_delay = 30;
                 p->restart_at = now + p->backoff_delay;
-                snprintf(p->err, sizeof p->err,
-                         T("exited during startup (attempt %d/%d)"),
-                         p->start_failures, p->startretries + 1);
-                {
+                if (listen_timeout)
+                    snprintf(p->err, sizeof p->err,
+                             T("did not listen within %d seconds (attempt %d/%d)"),
+                             p->listen_timeout, p->start_failures,
+                             p->startretries + 1);
+                else
+                    snprintf(p->err, sizeof p->err,
+                             T("exited during startup (attempt %d/%d)"),
+                             p->start_failures, p->startretries + 1);
+                if (!listen_timeout) {
                     char d[64];
                     note_pid(c, p, 4, cpid, T("exited: %s (%s; not expected)"),
                              p->name,
@@ -554,9 +586,15 @@ void proc_poll(cfg *c)
                 continue;
             }
             p->state = ST_FATAL;
-            snprintf(p->err, sizeof p->err,
-                     T("exited during startup (attempt %d/%d)"),
-                     p->start_failures, p->startretries + 1);
+            if (listen_timeout)
+                snprintf(p->err, sizeof p->err,
+                         T("did not listen within %d seconds (attempt %d/%d)"),
+                         p->listen_timeout, p->start_failures,
+                         p->startretries + 1);
+            else
+                snprintf(p->err, sizeof p->err,
+                         T("exited during startup (attempt %d/%d)"),
+                         p->start_failures, p->startretries + 1);
             note_pid(c, p, 3, cpid,
                      T("gave up: %s entered FATAL state, too many start "
                        "retries too quickly"), p->name);
@@ -572,6 +610,53 @@ void proc_poll(cfg *c)
         }
         }
     }
+    return reaped;
+}
+
+void proc_poll(cfg *c)
+{
+    int i;
+    long now = now_sec();
+
+    for (i = 0; i < c->nprogs; i++) {
+        program *p = &c->progs[i];
+        if (p->state == ST_STARTING && p->pid > 0 && p->nlistens > 0) {
+            /* with listen= declared, the addresses replace startsecs as the
+             * readiness signal; missing them in time gets the process killed */
+            if (sv_listen_all_ready(p)) {
+                p->state = ST_RUNNING;
+                p->start_failures = 0;
+                p->listen_killed = 0;
+                proc_note(c, p, T("success: %s entered RUNNING state, all "
+                                  "listen addresses are ready"), p->name);
+            } else if (!p->listen_killed && p->listen_timeout > 0 &&
+                       now - p->launched_at >= p->listen_timeout) {
+                snprintf(p->err, sizeof p->err,
+                         T("did not listen within %d seconds"),
+                         p->listen_timeout);
+                proc_note_level(c, p, 4,
+                                T("timeout: %s did not listen within %d "
+                                  "seconds, killing it (attempt %d/%d)"),
+                                p->name, p->listen_timeout,
+                                p->start_failures + 1, p->startretries + 1);
+                p->listen_killed = 1;
+                kill(-p->pid, SIGKILL);
+                kill(p->pid, SIGKILL);
+            }
+        } else if (p->state == ST_STARTING && p->pid > 0 &&
+            now - p->launched_at >= p->startsecs && kill(p->pid, 0) == 0) {
+            p->state = ST_RUNNING;
+            p->start_failures = 0;
+            proc_note(c, p, T("success: %s entered RUNNING state, process has "
+                              "stayed up for > than %d seconds (startsecs)"),
+                      p->name, (int)p->startsecs);
+        }
+        if (p->state == ST_RUNNING && p->backoff_delay > 0 &&
+            now - p->launched_at >= 10)
+            p->backoff_delay = 0;      /* stable run: reset the backoff */
+    }
+
+    proc_reap(c);
 
     if (!sv_runtime_active)
         return;
@@ -588,15 +673,20 @@ void proc_poll(cfg *c)
             !(p->start_failures > 0 && p->start_failures <= p->startretries))
             continue;
         p->restart_at = 0;
-        if (proc_start(c, p, err, sizeof err) == 0) {
-            /* proc_start already logged "spawned:" */
-        } else {
-            p->state = ST_BACKOFF;
-            p->backoff_delay = p->backoff_delay ? p->backoff_delay * 2 : 1;
-            if (p->backoff_delay > 30)
-                p->backoff_delay = 30;
-            p->restart_at = now + p->backoff_delay;
-            proc_note_level(c, p, 3, T("spawnerr: %s"), err);
+        {
+            int rc = proc_start(c, p, err, sizeof err);
+            if (rc == 0) {
+                /* proc_start already logged "spawned:" */
+            } else if (rc == -2) {
+                /* the address was taken meanwhile: hold in BLOCKED, no retry */
+            } else {
+                p->state = ST_BACKOFF;
+                p->backoff_delay = p->backoff_delay ? p->backoff_delay * 2 : 1;
+                if (p->backoff_delay > 30)
+                    p->backoff_delay = 30;
+                p->restart_at = now + p->backoff_delay;
+                proc_note_level(c, p, 3, T("spawnerr: %s"), err);
+            }
         }
     }
 }

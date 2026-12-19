@@ -212,6 +212,57 @@ if ctl status | grep -qE "^newprog +"; then
     fail "newprog still listed"
 fi
 
+# removing an entry compacts the program array by moving the last one into the
+# hole; the moved entry's argv[]/deps[] point inside the struct and must stay
+# valid after later additions reuse the vacated slot
+cat > "$root/etc/svcman/services/aa_xdel.ini" <<'EOF'
+[program:aa_xdel]
+command=/bin/sleep 60
+stopsignal=TERM
+stopwaitsecs=1
+EOF
+cat > "$root/etc/svcman/services/zz_xdep.ini" <<'EOF'
+[program:zz_xdep]
+command=/bin/sleep 60
+depends_on=db
+stopsignal=TERM
+stopwaitsecs=1
+EOF
+cat > "$root/etc/svcman/services/zz_xmove.ini" <<'EOF'
+[program:zz_xmove]
+command=/bin/sleep 60
+depends_on=zz_xdep
+stopsignal=TERM
+stopwaitsecs=1
+EOF
+ctl update >/dev/null || fail "update zz programs"
+ctl enable zz_xdep >/dev/null || fail "enable zz_xdep"
+ctl enable zz_xmove >/dev/null || fail "enable zz_xmove"
+ctl update >/dev/null || fail "update enable zz"
+ctl start zz_xmove >/dev/null || fail "start zz_xmove"
+wait_state zz_xmove RUNNING || fail "zz_xmove not running"
+rm -f "$root/etc/svcman/services/aa_xdel.ini"
+ctl update >/dev/null || fail "update after removing aa_xdel"
+cat > "$root/etc/svcman/services/aa_new.ini" <<'EOF'
+[program:aa_new]
+command=/bin/sleep 60
+stopsignal=TERM
+stopwaitsecs=1
+EOF
+ctl update >/dev/null || fail "update after adding aa_new"
+ctl stop zz_xmove >/dev/null || fail "stop zz_xmove"
+ctl status zz_xmove | grep -q "depends_on=zz_xdep" || fail "zz_xmove lost its deps after array compaction"
+ctl start zz_xmove >/dev/null || fail "start zz_xmove after array compaction"
+wait_state zz_xmove RUNNING || fail "zz_xmove not running after compaction"
+ctl stop zz_xmove >/dev/null || true
+ctl stop zz_xdep >/dev/null || true
+ctl disable aa_new >/dev/null 2>&1 <<'EOF' || true
+y
+EOF
+rm -f "$root/etc/svcman/services/aa_new.ini" "$root/etc/svcman/services/zz_xdep.ini" \
+      "$root/etc/svcman/services/zz_xmove.ini"
+ctl update >/dev/null || fail "update cleanup zz"
+
 # --------------------------------------------- F2. program_dir is appended
 mkdir -p "$root/etc/extra"
 cat > "$root/etc/extra/side.ini" <<'EOF'

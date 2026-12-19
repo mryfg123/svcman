@@ -27,7 +27,9 @@ COMMON_SRC = \
 	src/ring.c \
 	src/cmd_enable.c \
 	src/i18n.c \
-	src/json.c
+	src/json.c \
+	src/reap.c \
+	src/listen.c
 
 if INIH_BUNDLED
 INI_SRC = src/ini_inih.c third_party/inih/ini.c
@@ -83,7 +85,7 @@ uninstall-hook:
 EXTRA_DIST = \
 	tests/smoke.sh tests/integration.sh tests/logging.sh tests/logd.sh \
 	tests/autorestart.sh tests/startretries.sh tests/i18n.sh \
-	tests/dbus.sh tests/builtin-services.sh \
+	tests/dbus.sh tests/builtin-services.sh tests/listen.sh tests/reap.sh \
 	README.md \
 	docs/dbus.md docs/access-control.md docs/user-session.md \
 	etc/svcman.conf \

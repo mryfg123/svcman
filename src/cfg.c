@@ -9,6 +9,7 @@ const char *state_name(int state)
     case ST_BACKOFF:  return "BACKOFF";
     case ST_FATAL:    return "FATAL";
     case ST_DEP_FAIL: return "DEP_FAIL";
+    case ST_BLOCKED:  return "BLOCKED";
     }
     return "UNKNOWN";
 }
@@ -87,8 +88,7 @@ static int add_prog(cfg *c, const char *name, const char *source, int is_static,
     p->stopwaitsecs = 10;
     p->startsecs = 1;
     p->startretries = 3;
-    p->startsecs = 1;
-    p->startretries = 3;
+    p->listen_timeout = 10;
     p->log_maxbytes = 10L * 1024 * 1024;
     p->log_backups = 5;
     p->log_fd = -1;
@@ -129,6 +129,40 @@ void prog_build_deps(program *p)
     }
 }
 
+/* tcp:PORT | udp:PORT | unix:/PATH, 0 on success */
+static int parse_listen_item(const char *raw, sv_listen *out)
+{
+    char buf[SV_PATHMAX];
+    char *v, *end;
+    long port;
+
+    if (!raw || copy_trim(buf, sizeof buf, raw) != 0)
+        return -1;
+    v = buf;
+    if (strncasecmp(v, "tcp:", 4) == 0 || strncasecmp(v, "udp:", 4) == 0) {
+        int is_tcp = (strncasecmp(v, "tcp:", 4) == 0);
+        errno = 0;
+        port = strtol(v + 4, &end, 10);
+        if (errno != 0 || end == v + 4 || *trim(end) != '\0' ||
+            port < 1 || port > 65535)
+            return -1;
+        out->kind = is_tcp ? SV_LISTEN_TCP : SV_LISTEN_UDP;
+        out->port = (int)port;
+        out->path[0] = '\0';
+        return 0;
+    }
+    if (strncasecmp(v, "unix:", 5) == 0) {
+        v = trim(v + 5);
+        if (*v != '/' || strlen(v) > 107)     /* sizeof sun_path - 1 */
+            return -1;
+        out->kind = SV_LISTEN_UNIX;
+        out->port = 0;
+        snprintf(out->path, sizeof out->path, "%s", v);
+        return 0;
+    }
+    return -1;
+}
+
 /*
  * Parse one [program:NAME] section into p. Missing keys keep whatever
  * add_prog() seeded.
@@ -154,6 +188,42 @@ int cfg_prog_parse(ini_doc *d, const char *section, program *p,
     if (p->argc <= 0 || !p->argv[0]) {
         snprintf(err, errlen, T("%s: bad command line"), section);
         return -1;
+    }
+
+    /* listen= is repeatable: walk every pair of this section */
+    p->nlistens = 0;
+    {
+        int i;
+        for (i = 0; i < d->n; i++) {
+            if (strcasecmp(d->it[i].sec, section) != 0 ||
+                strcasecmp(d->it[i].key, "listen") != 0)
+                continue;
+            if (p->nlistens >= SV_MAX_LISTEN) {
+                snprintf(err, errlen, T("%s: too many listen entries (max %d)"),
+                         section, SV_MAX_LISTEN);
+                return -1;
+            }
+            if (parse_listen_item(d->it[i].val, &p->listens[p->nlistens]) != 0) {
+                copy_trim(tmp, sizeof tmp, d->it[i].val);
+                snprintf(err, errlen,
+                         T("%s: bad listen '%s' (expect tcp:PORT, udp:PORT or unix:/PATH)"),
+                         section, tmp);
+                return -1;
+            }
+            p->nlistens++;
+        }
+    }
+    if ((v = ini_get(d, section, "listen_timeout"))) {
+        char *end;
+        long n;
+        errno = 0;
+        n = strtol(v, &end, 10);
+        if (errno != 0 || end == v || *trim(end) != '\0' || n < 0 || n > 3600) {
+            snprintf(err, errlen, T("%s: bad listen_timeout '%s' (0..3600)"),
+                     section, v);
+            return -1;
+        }
+        p->listen_timeout = (int)n;
     }
 
     if ((v = ini_get(d, section, "environment")))

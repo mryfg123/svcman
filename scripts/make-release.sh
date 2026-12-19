@@ -73,7 +73,7 @@ tar xzf "$outdir/$name.tar.gz" -C "$verify"
 ) || { echo "make-release: tarball does not build without autotools" >&2; exit 1; }
 
 prefix=$verify/prefix
-for t in smoke integration logging logd autorestart startretries i18n dbus builtin-services; do
+for t in smoke integration logging logd autorestart startretries i18n dbus builtin-services listen reap; do
     printf '  %-12s ' "$t"
     if [ "$t" = logd ]; then
         line=$("$verify/$name/tests/logd.sh" "$prefix/bin/svcmanlogd" "$prefix/bin/svcman" 2>&1 | tail -1) || true

@@ -68,6 +68,21 @@ static void fmt_uptime(const program *p, char *buf, size_t n)
         snprintf(buf, n, "%lds", s);
 }
 
+static int listen_list_equal(const program *a, const program *b)
+{
+    int i;
+
+    if (a->nlistens != b->nlistens)
+        return 0;
+    for (i = 0; i < a->nlistens; i++) {
+        if (a->listens[i].kind != b->listens[i].kind ||
+            a->listens[i].port != b->listens[i].port ||
+            strcmp(a->listens[i].path, b->listens[i].path) != 0)
+            return 0;
+    }
+    return 1;
+}
+
 static int prog_equal(const program *a, const program *b)
 {
     return strcmp(a->command, b->command) == 0 &&
@@ -78,7 +93,9 @@ static int prog_equal(const program *a, const program *b)
            a->stopwaitsecs == b->stopwaitsecs &&
            a->autorestart == b->autorestart &&
            a->startsecs == b->startsecs &&
-           a->startretries == b->startretries;
+           a->startretries == b->startretries &&
+           a->listen_timeout == b->listen_timeout &&
+           listen_list_equal(a, b);
 }
 
 static int cmd_status(cfg *c, int argc, char **argv,
@@ -356,6 +373,10 @@ static int cmd_update(cfg *c, char *resp, size_t cap)
             proc_stop(c, &c->progs[i], err, sizeof err);
             c->progs[i] = c->progs[c->nprogs - 1];
             c->nprogs--;
+            /* moved by value: argv[]/deps[] point inside the struct, so the
+             * self references must be rebuilt at the new address */
+            prog_build_argv(&c->progs[i]);
+            prog_build_deps(&c->progs[i]);
             changes++;
         }
     }

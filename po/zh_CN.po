@@ -45,6 +45,12 @@ msgstr "%s：autorestart 取值非法 '%s'"
 msgid "%s: bad command line"
 msgstr "%s：命令行无法解析"
 
+msgid "%s: bad listen '%s' (expect tcp:PORT, udp:PORT or unix:/PATH)"
+msgstr "%s: 非法的 listen '%s'（应为 tcp:PORT、udp:PORT 或 unix:/PATH）"
+
+msgid "%s: bad listen_timeout '%s' (0..3600)"
+msgstr "%s: 非法的 listen_timeout '%s'（0..3600）"
+
 msgid "%s: bad logfile_backups '%s'"
 msgstr "%s：logfile_backups 取值非法 '%s'"
 
@@ -107,6 +113,9 @@ msgstr "%s：服务名非法 '%s'"
 msgid "%s: kill: %s"
 msgstr "%s：kill 失败：%s"
 
+msgid "%s: listen address already in use"
+msgstr "%s: 监听地址已被占用"
+
 msgid "%s: logfile ignored, logs go to svcmanlogd"
 msgstr "%s：logfile 已忽略，日志统一交给 svcmanlogd"
 
@@ -127,6 +136,9 @@ msgstr "%s：路径过长"
 
 msgid "%s: pipe: %s"
 msgstr "%s：pipe 失败：%s"
+
+msgid "%s: too many listen entries (max %d)"
+msgstr "%s: listen 条目过多（最多 %d 个）"
 
 msgid "%s: unknown stopsignal '%s'"
 msgstr "%s：stopsignal 无法识别 '%s'"
@@ -151,6 +163,9 @@ msgstr "；已回滚 %d 个链接"
 
 msgid "BACKOFF"
 msgstr "退避中"
+
+msgid "BLOCKED"
+msgstr "已阻塞"
 
 msgid "DEPENDS"
 msgstr "依赖   "
@@ -310,6 +325,9 @@ msgstr "takeover_retry 取值非法 '%s'"
 msgid "bind %s: %s"
 msgstr "绑定 %s 失败：%s"
 
+msgid "blocked: %s listen address is already in use"
+msgstr "阻塞: %s 监听地址已被占用"
+
 msgid "bootstrap"
 msgstr "引导"
 
@@ -378,11 +396,20 @@ msgstr "降级"
 msgid "dependency %s failed to start: %s"
 msgstr "依赖 %s 启动失败：%s"
 
+msgid "dependency %s is blocked: %s"
+msgstr "依赖 %s 被阻塞：%s"
+
 msgid "dependency cycle: %s"
 msgstr "依赖成环：%s"
 
 msgid "dependency graph too large"
 msgstr "依赖图过大"
+
+msgid "did not listen within %d seconds"
+msgstr "%d 秒内未监听"
+
+msgid "did not listen within %d seconds (attempt %d/%d)"
+msgstr "%d 秒内未监听（第 %d/%d 次尝试）"
 
 msgid "direct"
 msgstr "直连"
@@ -434,6 +461,9 @@ msgstr "内部错误：服务下标越界"
 
 msgid "killing %s (pid %d) with SIGKILL"
 msgstr "正在用 SIGKILL 结束 %s (pid %d)"
+
+msgid "listen address already in use"
+msgstr "监听地址已被占用"
 
 msgid "listening on %s"
 msgstr "正在监听 %s"
@@ -498,6 +528,9 @@ msgstr "program_dir 路径过长"
 msgid "read-only file system"
 msgstr "文件系统只读"
 
+msgid "reaped stray child pid %d (%s)"
+msgstr "已回收被收养子进程 pid %d（%s）"
+
 msgid "received exit request, shutting down"
 msgstr "收到退出请求，正在关闭"
 
@@ -551,6 +584,9 @@ msgstr "已停止: %s (%s；按预期)"
 msgid "stopped: %s\n"
 msgstr ""
 "已停止: %s\n"
+
+msgid "success: %s entered RUNNING state, all listen addresses are ready"
+msgstr "成功: %s 进入 RUNNING 状态，所有监听地址已就绪"
 
 msgid "success: %s entered RUNNING state, process has stayed up for > than %d seconds (startsecs)"
 msgstr "成功: %s 进入 RUNNING 状态，已稳定运行超过 %d 秒 (startsecs)"
@@ -637,6 +673,9 @@ msgid "these services will not start after disable.\n"
 msgstr ""
 "禁用后以下服务将不再随之启动。\n"
 
+msgid "timeout: %s did not listen within %d seconds, killing it (attempt %d/%d)"
+msgstr "超时: %s 在 %d 秒内未监听，正在杀死进程（第 %d/%d 次尝试）"
+
 msgid "too many [route:] sections (max %d)"
 msgstr "[route:] 段过多（上限 %d）"
 
@@ -699,6 +738,9 @@ msgstr ""
 
 msgid "warning: %s; syslog capture disabled"
 msgstr "警告：%s；已关闭 syslog 接管"
+
+msgid "warning: cannot become child subreaper: %s"
+msgstr "警告：无法成为子进程收养者（subreaper）：%s"
 
 msgid "warning: cannot raise RLIMIT_NOFILE: %s"
 msgstr "警告：无法提升 RLIMIT_NOFILE：%s"

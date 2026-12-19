@@ -25,6 +25,10 @@ auto 探测，探测不到就自动换成自带实现，行为一致。
   `filesystem does not support symlinks`(4)，并在 enable 失败时回滚本次已建链接。
 - 非 root 运行时不解析 `user=`、不设置 `minfds/minprocs`，启动时打印一次警告；
   命令行带 `--non-root` 则不打印。
+- 子进程回收：`SIGCHLD` 只向自管道写一个字节唤醒事件循环，随即 `waitpid(-1, WNOHANG)`
+  循环收完所有已退出的子进程，200ms 巡检再做一次兜底；Linux 上还会设置
+  `PR_SET_CHILD_SUBREAPER`，服务被杀后遗留的孙进程由 svcman 收养，退出时同样回收，
+  任何原因出现的子进程都不会留下僵尸。
 - `svcmanctl pid <name>` 的 stdout 只有一行整数，失败时 stdout 为空、信息只走 stderr，
   可直接用于 `$(...)`。
 
@@ -128,6 +132,8 @@ startsecs=1
 startretries=3
 stopsignal=TERM
 stopwaitsecs=10
+listen=tcp:8080                           ; 可重复，见下
+listen_timeout=10                         ; 秒，默认 10，0 表示不限时
 logfile=/opt/svcman/var/log/web.log       ; 省略则用 PREFIX/var/log/<name>.log
 logfile_maxbytes=10MB
 logfile_backups=5
@@ -136,6 +142,42 @@ logfile_backups=5
 `logfile_maxbytes` 支持 `512`、`512B`、`4096KB`、`10MB`、`1G`。
 `autorestart` 接受 `yes/no`、`true/false`、`on/off`、`1/0`，默认 `no`。
 `startsecs` 取 0–3600，`startretries` 取 0–100。
+
+### 监听就绪探测（`listen`、`listen_timeout`）
+
+`listen` 单键可重复（最多 8 条），声明服务启动后应当进入监听状态的地址：
+
+- `tcp:PORT`：本机任意地址上的 TCP 监听端口（1–65535）
+- `udp:PORT`：本机任意地址上已绑定的 UDP 端口
+- `unix:/PATH`：UNIX 流式 socket 文件（绝对路径，≤107 字节）
+
+```ini
+[program:web]
+command=/usr/bin/nginx -g "daemon off;"
+listen=tcp:8080
+listen=tcp:8443
+listen=unix:/run/web.sock
+listen_timeout=10
+```
+
+- **启动前占用检查**：只要声明地址中有一个已被占用，就不拉起进程，直接把服务置入
+  特殊状态 `BLOCKED`，不自动重试（`status` 的 `error=` 为
+  `listen address already in use`，日志 `blocked: <name> listen address is already in use`）。
+  依赖它的服务同样不会启动（`dependency <name> is blocked: ...`）。
+  `BLOCKED` 之后手动 `start`（含 D-Bus `Start`）会重新探测；占用解除即可正常启动，
+  仍被占用则保持 `BLOCKED`。`stop` 可把 `BLOCKED` 清回 `STOPPED`。
+- **启动后就绪判定**：配置了 `listen` 的服务不再看 `startsecs`，要求所有声明地址都
+  进入监听才转为 `RUNNING`（日志 `success: <name> entered RUNNING state, all
+  listen addresses are ready`）。只监听了一部分不算就绪。
+- **超时**：从启动起 `listen_timeout` 秒（默认 10，`0` 表示不限时）内未全部就绪，就
+  对进程（及进程组）发 `SIGKILL`，按一次启动失败处理，走原有的
+  `startretries` / `BACKOFF` / `FATAL` 机制重试与放弃；日志
+  `timeout: <name> did not listen within N seconds, killing it (attempt a/b)`。
+  重试间隔仍是 1、2、4… 封顶 30 秒的退避，次数耗尽后进入 `FATAL`。
+- **探测方式**：Linux 上读 `/proc/net/tcp`、`/proc/net/tcp6`、`/proc/net/udp`、
+  `/proc/net/udp6` 判断端口是否在监听/已绑定；UNIX socket 用非阻塞 `connect`
+  判断（`ENOENT`、`ECONNREFUSED` 视为未监听）。残留的陈旧 socket 文件不算占用，
+  也不会被删除。探测不依赖 D-Bus，任何构建都可用，也没有新增第三方依赖。
 
 ## D-Bus 控制面（可选）
 
@@ -188,7 +230,7 @@ allow_group=svcman
 | `@SSHD@`、`@NGINX@` | 程序路径，`command -v` 检测，也可用 `--sshd`/`--nginx` 或环境变量 `SSHD`/`NGINX` 指定 |
 | `@SSHD_CONF@` | `/etc/ssh/sshd_config` 存在则用它，否则 `<prefix>/etc/ssh/sshd_config` |
 | `@NGINX_CONF@` | 优先取 `nginx -V` 里的 `--conf-path=`，其次 `/etc/nginx/nginx.conf`，再退到 `<prefix>/etc/nginx/nginx.conf` |
-| `@PREFIX@`、`@ETCDIR@` | 安装前缀与 `<prefix>/etc` |
+| `@PREFIX@`、`@ETCDIR@` | 安装前缀与 svcman 配置目录 `<prefix>/etc/svcman` |
 
 三份片段都开启 `autorestart=yes`：`svcmanlogd` 的 `--main-config` 指向主配置，两个
 进程据此共享同一个日志环；sshd 以前台方式运行并带 `-D -e -f`；nginx 带
@@ -310,13 +352,15 @@ Android 的 `/system`、`/vendor`、`/data/adb` 需要 root，普通应用应把
 - 日志轮转后子进程仍持有旧 inode，正在写的日志会继续落在旧文件，重启该服务后归位。
 - 文件 socket 权限由 `sockperm` 指定（默认 `0600`），`sockgroup` 为空时不改属组；
   设置失败（权限不足、组不存在）只向 stderr 打警告，不阻止本体启动。
-- `status` 中新起进程会先显示 `STARTING`，满 `startsecs` 后才转为 `RUNNING`。
+- `status` 中新起进程会先显示 `STARTING`，满 `startsecs` 后才转为 `RUNNING`；
+  配置了 `listen` 的服务以全部监听地址就绪为进入 `RUNNING` 的条件，超时被杀则算
+  启动失败（见"监听就绪探测"）。
 - 抽象命名空间 socket 仅 Linux 支持；其他平台用文件 socket。
 - 本体与 `svcmanctl` 不同进程，`enable/disable` 之后通过一次 `reload` 同步运行中的本体。
 
 ## 测试
 
-九个脚本，参数都是 `svcman` 和 `svcmanctl` 可执行文件的绝对路径，失败即非零退出；
+十一个脚本，参数都是 `svcman` 和 `svcmanctl` 可执行文件的绝对路径，失败即非零退出；
 `logd.sh` 的参数是 `svcmanlogd` 和 `svcman`。
 
 ```sh
@@ -329,7 +373,11 @@ tests/i18n.sh         /path/svcman /path/svcmanctl   # 配置文件与 LANG 的�
 tests/logd.sh         /path/svcmanlogd /path/svcman  # 共享日志环
 tests/dbus.sh         /path/svcman /path/svcmanctl   # 可选 D-Bus 控制面
 tests/builtin-services.sh /path/svcman /path/svcmanctl # 内置 sshd/nginx 片段安装
+tests/listen.sh       /path/svcman /path/svcmanctl   # 监听就绪探测、BLOCKED、超时重试
+tests/reap.sh         /path/svcman /path/svcmanctl   # 子进程回收、收养孤儿、无僵尸
 ```
+
+`listen.sh` 用 `python3` 起被监管的监听进程，缺 `python3` 时打印 `SKIP` 并成功退出。
 
 `dbus.sh` 自带一条私有总线（自写 `bus.conf`、socket 放非标准位置、策略里显式
 `allow_uid` 运行用户），用 `DBUS_SYSTEM_BUS_ADDRESS` 指过去；没装 `dbus-daemon` 或

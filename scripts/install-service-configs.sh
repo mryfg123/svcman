@@ -84,7 +84,7 @@ install_one() {
 render() {
     tpl=$1 dst=$2
     sed -e "s|@PREFIX@|$(esc "$prefix")|g" \
-        -e "s|@ETCDIR@|$(esc "$prefix/etc")|g" \
+        -e "s|@ETCDIR@|$(esc "$prefix/etc/svcman")|g" \
         -e "s|@BINDIR@|$(esc "$bindir")|g" \
         -e "s|@$up@|$(esc "$prog")|g" \
         -e "s|@${up}_CONF@|$(esc "$conf")|g" \

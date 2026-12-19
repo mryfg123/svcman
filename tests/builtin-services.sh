@@ -58,7 +58,7 @@ grep -q 'daemon off;' "$svc/nginx.ini" || fail "nginx must run in the foreground
 f="$svc/svcmanlogd.ini"
 [ -f "$f" ] || fail "svcmanlogd.ini not installed"
 grep -q '@[A-Z_]*@' "$f" && fail "svcmanlogd.ini still has placeholders"
-grep -q "^command=$root/pfx/bin/svcmanlogd --config $root/pfx/etc/svcmanlogd.conf --main-config $root/pfx/etc/svcman.conf\$" "$f" ||
+grep -q "^command=$root/pfx/bin/svcmanlogd --config $root/pfx/etc/svcman/svcmanlogd.conf --main-config $root/pfx/etc/svcman/svcman.conf\$" "$f" ||
     fail "svcmanlogd command wrong"
 [ -L "$en/svcmanlogd.ini" ] || fail "svcmanlogd.ini is not linked as enabled"
 [ "$(readlink "$en/svcmanlogd.ini")" = "../services/svcmanlogd.ini" ] ||
@@ -77,9 +77,9 @@ for f in "$defsvc/sshd.ini" "$defsvc/nginx.ini" "$defsvc/svcmanlogd.ini" \
 done
 
 # run the generated snippets: svcmanlogd must come up through the enable link
-mkdir -p "$root/pfx/bin" "$root/pfx/etc" "$root/var/run" "$root/var/log/logd"
+mkdir -p "$root/pfx/bin" "$root/pfx/etc/svcman" "$root/var/run" "$root/var/log/logd"
 cp "$(dirname "$SVCMAN")/svcmanlogd" "$root/pfx/bin/svcmanlogd"
-cat > "$root/pfx/etc/svcmanlogd.conf" <<EOF
+cat > "$root/pfx/etc/svcman/svcmanlogd.conf" <<EOF
 [logd]
 socket = unix://$root/var/run/svcmanlogd.sock
 listen = none
@@ -88,7 +88,7 @@ takeover = auto
 dir = $root/var/log/logd
 file = all.log
 EOF
-cat > "$root/pfx/etc/svcman.conf" <<EOF
+cat > "$root/pfx/etc/svcman/svcman.conf" <<EOF
 [svcman]
 sockfile = unix://$root/var/run/svcman.sock
 pidfile = $root/var/run/svcman.pid
@@ -98,7 +98,7 @@ logdir = $root/var/log/logd
 program_dir = $svc
 enable_dir = $en
 EOF
-"$SVCMAN" --config "$root/pfx/etc/svcman.conf" --non-root \
+"$SVCMAN" --config "$root/pfx/etc/svcman/svcman.conf" --non-root \
     > "$root/daemon.out" 2>&1 &
 dpid=$!
 i=0
@@ -107,12 +107,12 @@ while [ ! -S "$root/var/run/svcman.sock" ]; do
     [ "$i" -gt 100 ] && { cat "$root/daemon.out" >&2; fail "svcman did not start"; }
     sleep 0.1
 done
-out=$("$CTL" --config "$root/pfx/etc/svcman.conf" status)
+out=$("$CTL" --config "$root/pfx/etc/svcman/svcman.conf" status)
 case $out in *sshd*) ;; *) fail "status does not list sshd: $out" ;; esac
 case $out in *nginx*) ;; *) fail "status does not list nginx: $out" ;; esac
 i=0
 while :; do
-    out=$("$CTL" --config "$root/pfx/etc/svcman.conf" status)
+    out=$("$CTL" --config "$root/pfx/etc/svcman/svcman.conf" status)
     echo "$out" | grep svcmanlogd | grep -q RUNNING && break
     i=$((i + 1))
     [ "$i" -gt 50 ] && { cat "$root/daemon.out" >&2; fail "svcmanlogd not running: $out"; }

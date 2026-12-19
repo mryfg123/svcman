@@ -42,6 +42,12 @@ msgstr ""
 msgid "%s: bad command line"
 msgstr ""
 
+msgid "%s: bad listen '%s' (expect tcp:PORT, udp:PORT or unix:/PATH)"
+msgstr ""
+
+msgid "%s: bad listen_timeout '%s' (0..3600)"
+msgstr ""
+
 msgid "%s: bad logfile_backups '%s'"
 msgstr ""
 
@@ -102,6 +108,9 @@ msgstr ""
 msgid "%s: kill: %s"
 msgstr ""
 
+msgid "%s: listen address already in use"
+msgstr ""
+
 msgid "%s: logfile ignored, logs go to svcmanlogd"
 msgstr ""
 
@@ -121,6 +130,9 @@ msgid "%s: path too long"
 msgstr ""
 
 msgid "%s: pipe: %s"
+msgstr ""
+
+msgid "%s: too many listen entries (max %d)"
 msgstr ""
 
 msgid "%s: unknown stopsignal '%s'"
@@ -145,6 +157,9 @@ msgid "; rolled back %d link(s)"
 msgstr ""
 
 msgid "BACKOFF"
+msgstr ""
+
+msgid "BLOCKED"
 msgstr ""
 
 msgid "DEPENDS"
@@ -291,6 +306,9 @@ msgstr ""
 msgid "bind %s: %s"
 msgstr ""
 
+msgid "blocked: %s listen address is already in use"
+msgstr ""
+
 msgid "bootstrap"
 msgstr ""
 
@@ -357,10 +375,19 @@ msgstr ""
 msgid "dependency %s failed to start: %s"
 msgstr ""
 
+msgid "dependency %s is blocked: %s"
+msgstr ""
+
 msgid "dependency cycle: %s"
 msgstr ""
 
 msgid "dependency graph too large"
+msgstr ""
+
+msgid "did not listen within %d seconds"
+msgstr ""
+
+msgid "did not listen within %d seconds (attempt %d/%d)"
 msgstr ""
 
 msgid "direct"
@@ -412,6 +439,9 @@ msgid "internal: program out of range"
 msgstr ""
 
 msgid "killing %s (pid %d) with SIGKILL"
+msgstr ""
+
+msgid "listen address already in use"
 msgstr ""
 
 msgid "listening on %s"
@@ -474,6 +504,9 @@ msgstr ""
 msgid "read-only file system"
 msgstr ""
 
+msgid "reaped stray child pid %d (%s)"
+msgstr ""
+
 msgid "received exit request, shutting down"
 msgstr ""
 
@@ -523,6 +556,9 @@ msgid "stopped: %s (%s; expected)"
 msgstr ""
 
 msgid "stopped: %s\n"
+msgstr ""
+
+msgid "success: %s entered RUNNING state, all listen addresses are ready"
 msgstr ""
 
 msgid "success: %s entered RUNNING state, process has stayed up for > than %d seconds (startsecs)"
@@ -591,6 +627,9 @@ msgstr ""
 msgid "these services will not start after disable.\n"
 msgstr ""
 
+msgid "timeout: %s did not listen within %d seconds, killing it (attempt %d/%d)"
+msgstr ""
+
 msgid "too many [route:] sections (max %d)"
 msgstr ""
 
@@ -634,6 +673,9 @@ msgid "warning: %s is required by enabled service(s):\n%s"
 msgstr ""
 
 msgid "warning: %s; syslog capture disabled"
+msgstr ""
+
+msgid "warning: cannot become child subreaper: %s"
 msgstr ""
 
 msgid "warning: cannot raise RLIMIT_NOFILE: %s"

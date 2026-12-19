@@ -376,6 +376,10 @@ int main(int argc, char **argv)
         fprintf(stderr, T("svcman: %s\n"), err);
         return SV_EX_USAGE;
     }
+    if (sv_reap_init(&g_cfg, err, sizeof err) != 0) {
+        fprintf(stderr, T("svcman: %s\n"), err);
+        return SV_EX_USAGE;
+    }
     if (dbus_phase(&g_cfg) != 0) {
         unlink(g_cfg.pidfile);
         if (g_pidfd >= 0)
@@ -388,6 +392,8 @@ int main(int argc, char **argv)
         fprintf(stderr, T("svcman: %s\n"), err);
         return errno_exitcode(errno);
     }
+    if (sv_reap_fd() >= 0)
+        ev_add_watch(sv_reap_fd(), sv_reap_on_event, &g_cfg);
     if (sv_dbus_fd() >= 0)
         ev_add_watch(sv_dbus_fd(), dbus_watch, NULL);
     if (g_cfg.sock_perm & 0022) {
@@ -418,6 +424,7 @@ int main(int argc, char **argv)
     sv_dbus_stop();
     proc_stop_all(&g_cfg);
     proc_drain(&g_cfg);
+    proc_reap(&g_cfg);          /* collect anything that exited meanwhile */
     sv_log_close();
     ev_shutdown();
     if (!g_sock_abstract && g_sock_path[0])

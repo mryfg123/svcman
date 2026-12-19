@@ -77,6 +77,18 @@
 #define SV_MAX_DIRS 8
 #define SV_MAX_ARGS 64
 #define SV_MAX_ENV 32
+#define SV_MAX_LISTEN 8
+
+/* what a listen= entry names */
+#define SV_LISTEN_UNIX 1
+#define SV_LISTEN_TCP  2
+#define SV_LISTEN_UDP  3
+
+typedef struct sv_listen {
+    int  kind;              /* SV_LISTEN_* */
+    int  port;              /* tcp/udp: host order */
+    char path[SV_PATHMAX];  /* unix: socket path */
+} sv_listen;
 
 /* exit codes, shared by both binaries */
 enum {
@@ -98,7 +110,8 @@ enum {
     ST_RUNNING,
     ST_BACKOFF,
     ST_FATAL,
-    ST_DEP_FAIL
+    ST_DEP_FAIL,
+    ST_BLOCKED          /* a declared listen address is already in use */
 };
 
 const char *state_name(int state);
@@ -144,6 +157,12 @@ typedef struct program {
     int  start_failures;         /* consecutive failures during startup */
     int  backoff_delay;          /* seconds, grows on repeated failures */
     long restart_at;             /* when to retry, 0 = no pending retry */
+
+    /* listen= readiness probes (listen, listen_timeout) */
+    sv_listen listens[SV_MAX_LISTEN];
+    int  nlistens;
+    int  listen_timeout;        /* seconds to wait for the addresses, 0 = none */
+    int  listen_killed;         /* timeout fired, waiting for the SIGKILL to land */
 
     int  enabled;               /* wants/<name>.ini link present */
     int  refs;                  /* number of running programs depending on it */
@@ -371,10 +390,22 @@ int graph_collect_start(cfg *c, program *root, program **out, int max,
 int graph_collect_dependents(cfg *c, const program *target, program **out, int max);
 int graph_start_all_enabled(cfg *c, char *out, size_t outlen);
 
+/* ---- listen.c -------------------------------------------------------- */
+int  sv_listen_item_active(const sv_listen *l);
+int  sv_listen_any_active(const program *p);   /* pre-start: would collide */
+int  sv_listen_all_ready(const program *p);    /* every declared address is up */
+
+/* ---- reap.c ---------------------------------------------------------- */
+/* SIGCHLD self-pipe + child subreaper; the watch callback reaps every child */
+int  sv_reap_init(cfg *c, char *err, size_t errlen);
+int  sv_reap_fd(void);
+void sv_reap_on_event(int fd, void *ud);   /* ev_add_watch cb, ud is cfg * */
+
 /* ---- proc.c ---------------------------------------------------------- */
 int  proc_start(cfg *c, program *p, char *err, size_t errlen);
 int  proc_stop(cfg *c, program *p, char *err, size_t errlen);
 void proc_poll(cfg *c);
+int  proc_reap(cfg *c);      /* waitpid(-1, WNOHANG) until no child is left */
 void proc_drain(cfg *c);
 void proc_note(cfg *c, program *p, const char *fmt, ...);
 void proc_note_level(cfg *c, program *p, int level, const char *fmt, ...);

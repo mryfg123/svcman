@@ -120,7 +120,9 @@ set(COMMON_SRC
   src/ring.c
   src/cmd_enable.c
   src/i18n.c
-  src/json.c)
+  src/json.c
+  src/listen.c
+  src/reap.c)
 
 set(SVCMAN_DEFS
   PREFIX="${CMAKE_INSTALL_PREFIX}"
