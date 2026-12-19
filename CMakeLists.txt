@@ -188,6 +188,7 @@ install(CODE "
   execute_process(
     COMMAND sh \"${CMAKE_CURRENT_SOURCE_DIR}/scripts/install-service-configs.sh\"
             --prefix \"${CMAKE_INSTALL_PREFIX}\"
+            --bindir \"${CMAKE_INSTALL_PREFIX}/bin\"
             --destdir \"\$ENV{DESTDIR}\"
             --src \"${CMAKE_CURRENT_SOURCE_DIR}/etc/templates\"
     RESULT_VARIABLE rc)

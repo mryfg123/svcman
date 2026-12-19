@@ -6,14 +6,18 @@
 # detected program and configuration paths. A template whose program is not
 # found on this machine is skipped, never installed half-filled.
 #
-#   install-service-configs.sh [--prefix DIR] [--destdir DIR] [--src DIR]
-#                              [--sshd PATH] [--nginx PATH]
+#   install-service-configs.sh [--prefix DIR] [--bindir DIR] [--destdir DIR]
+#                              [--src DIR] [--sshd PATH] [--nginx PATH]
+#
+# svcmanlogd is always installed and linked into enable-services, because it
+# ships with svcman and the daemon expects it to be there.
 #
 # --sshd / --nginx (or the SSHD / NGINX environment variables) force a path,
 # which is what packaging with a staging DESTDIR usually wants.
 set -eu
 
 prefix=/usr/local
+bindir=
 destdir=
 src=
 sshd_opt=
@@ -22,6 +26,7 @@ nginx_opt=
 while [ $# -gt 0 ]; do
     case $1 in
         --prefix)  prefix=$2; shift 2 ;;
+        --bindir)  bindir=$2; shift 2 ;;
         --destdir) destdir=$2; shift 2 ;;
         --src)     src=$2; shift 2 ;;
         --sshd)    sshd_opt=$2; shift 2 ;;
@@ -36,7 +41,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 destdir=${destdir%/}
 prefix=${prefix%/}
+[ -n "$bindir" ] || bindir=$prefix/bin
+bindir=${bindir%/}
 svc_dir="$destdir$prefix/etc/svcman/services"
+enable_dir="$destdir$prefix/etc/svcman/enable-services"
 
 # sed replacement text: escape the characters sed treats specially
 esc() { printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'; }
@@ -67,14 +75,39 @@ install_one() {
         return 0
     fi
     mkdir -p "$svc_dir"
+    render "$template" "$out"
+    echo "install-service-configs: installed $name.ini (program: $prog)"
+}
+
+# render <template> <out>: fill the common placeholders plus the caller's
+# @UPPER@ / @UPPER_CONF@ pair (empty for templates that do not use them)
+render() {
+    tpl=$1 dst=$2
     sed -e "s|@PREFIX@|$(esc "$prefix")|g" \
         -e "s|@ETCDIR@|$(esc "$prefix/etc")|g" \
+        -e "s|@BINDIR@|$(esc "$bindir")|g" \
         -e "s|@$up@|$(esc "$prog")|g" \
         -e "s|@${up}_CONF@|$(esc "$conf")|g" \
-        "$template" > "$out.tmp"
-    install -m 0644 "$out.tmp" "$out"
-    rm -f "$out.tmp"
-    echo "install-service-configs: installed $name.ini (program: $prog)"
+        "$tpl" > "$dst.tmp"
+    install -m 0644 "$dst.tmp" "$dst"
+    rm -f "$dst.tmp"
+}
+
+# install_logd: always present, and enabled by default so the daemon's log
+# ring is up as soon as svcman starts
+install_logd() {
+    template="$src/svcmanlogd.ini"
+    out="$svc_dir/svcmanlogd.ini"
+    if [ ! -f "$template" ]; then
+        echo "install-service-configs: missing template $template" >&2
+        return 0
+    fi
+    up=LOGD prog= conf=
+    mkdir -p "$svc_dir"
+    render "$template" "$out"
+    mkdir -p "$enable_dir"
+    ln -sfn ../services/svcmanlogd.ini "$enable_dir/svcmanlogd.ini"
+    echo "install-service-configs: installed svcmanlogd.ini and enabled it"
 }
 
 # sshd: the configuration lives in the system /etc usually, not in the prefix
@@ -94,5 +127,7 @@ if [ -n "$nginx" ]; then
     [ -n "$reported" ] && [ -f "$reported" ] && nginx_conf=$reported
 fi
 install_one nginx NGINX "$nginx" "$nginx_conf" "$src/nginx.ini"
+
+install_logd
 
 exit 0

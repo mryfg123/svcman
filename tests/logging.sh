@@ -15,7 +15,29 @@ LOGD=$(dirname "$SVCMAN")/svcmanlogd
 
 root=$(mktemp -d)
 dpid=
-trap '[ -n "$dpid" ] && kill "$dpid" 2>/dev/null || true; pkill -f "svcmanlogd --config $root" 2>/dev/null || true; rm -rf "$root"' EXIT INT TERM
+# The compiled-in default program_dir is always searched too, and since the
+# built-in snippets are installed there, a default svcmanlogd.ini would
+# collide with the inline [program:svcmanlogd] this test needs for its private
+# log socket. Move it aside while the test runs and put it back afterwards.
+defsvc=$(cd "$(dirname "$SVCMAN")/../etc/svcman/services" 2>/dev/null && pwd || true)
+defen=$(cd "$(dirname "$SVCMAN")/../etc/svcman/enable-services" 2>/dev/null && pwd || true)
+setaside=
+cleanup() {
+    [ -n "$dpid" ] && kill "$dpid" 2>/dev/null || true
+    pkill -f "svcmanlogd --config $root" 2>/dev/null || true
+    for f in $setaside; do
+        mv "$f.off" "${f%.off}" 2>/dev/null || true
+    done
+    rm -rf "$root"
+}
+trap cleanup EXIT INT TERM
+for f in "$defsvc/svcmanlogd.ini" "$defen/svcmanlogd.ini"; do
+    if [ -n "$defsvc" ] && [ -e "$f" ] && [ ! -L "$f" ]; then
+        mv "$f" "$f.off" && setaside="$setaside $f"
+    elif [ -n "$defsvc" ] && [ -L "$f" ]; then
+        mv "$f" "$f.off" && setaside="$setaside $f"
+    fi
+done
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ctl() { "$CTL" --config "$root/etc/svcman.conf" "$@"; }

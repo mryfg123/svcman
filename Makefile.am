@@ -73,7 +73,7 @@ install-data-hook:
 	$(INSTALL_DATA) $(srcdir)/po/zh_CN.po $(DESTDIR)$(localedir)/zh_CN/LC_MESSAGES/svcman.po
 	$(INSTALL_DATA) $(srcdir)/po/en.po $(DESTDIR)$(localedir)/en/LC_MESSAGES/svcman.po
 	$(SHELL) $(abs_srcdir)/scripts/install-service-configs.sh \
-		--prefix "$(prefix)" --destdir "$(DESTDIR)" \
+		--prefix "$(prefix)" --bindir "$(bindir)" --destdir "$(DESTDIR)" \
 		--src "$(abs_srcdir)/etc/templates"
 
 uninstall-hook:
@@ -89,6 +89,7 @@ EXTRA_DIST = \
 	etc/svcman.conf \
 	etc/svcmanlogd.conf \
 	etc/templates/sshd.ini etc/templates/nginx.ini \
+	etc/templates/svcmanlogd.ini \
 	examples/db.ini \
 	examples/cache.ini \
 	examples/web.ini \
