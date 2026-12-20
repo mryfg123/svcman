@@ -373,6 +373,14 @@ static int read_global(cfg *c, ini_doc *d, char *err, size_t errlen)
         copy_trim(c->lang, sizeof c->lang, v);
     if ((v = ini_get(d, "svcman", "log_socket")))
         copy_trim(c->log_socket, sizeof c->log_socket, v);
+    if ((v = ini_get(d, "svcman", "subreaper"))) {
+        int b = parse_bool(v);
+        if (b < 0) {
+            snprintf(err, errlen, T("bad subreaper '%s' (expect yes/no)"), v);
+            return -1;
+        }
+        c->subreaper = b;
+    }
     if ((v = ini_get(d, "svcman", "dbus"))) {
         int b = parse_bool(v);
         if (b < 0) {

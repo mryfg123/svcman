@@ -5,10 +5,12 @@
  * async-signal-safe); the event loop watches the read end, drains it and
  * calls proc_reap(), which runs waitpid(-1, WNOHANG) until no child is left.
  *
- * Linux also makes the daemon a child subreaper: grandchildren whose own
- * parent died (for instance after a service was killed with SIGKILL) are
- * reparented to svcman instead of init, so their exits reach us as SIGCHLD
- * and get reaped here too. Nothing this daemon ever forks can stay a zombie.
+ * With "subreaper=true" in the [svcman] section, Linux also makes the daemon
+ * a child subreaper (PR_SET_CHILD_SUBREAPER): grandchildren whose own parent
+ * died (for instance after a service was killed with SIGKILL) are reparented
+ * to svcman instead of init, so their exits reach us as SIGCHLD and get
+ * reaped here too. Without the option the flag is left alone (init or an
+ * ancestor subreaper takes them); direct children are always reaped.
  */
 #include "svcman.h"
 #include <fcntl.h>
@@ -87,11 +89,13 @@ int sv_reap_init(cfg *c, char *err, size_t errlen)
         return -1;
     }
 #ifdef __linux__
-    if (prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0)
+    if (c->subreaper && prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0)
         dlog(c, T("warning: cannot become child subreaper: %s"),
              errno_hint(errno));
 #else
-    (void)c;
+    if (c->subreaper)
+        dlog(c, T("warning: cannot become child subreaper: %s"),
+             "not supported on this platform");
 #endif
     return 0;
 }

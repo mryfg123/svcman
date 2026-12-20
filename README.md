@@ -26,9 +26,10 @@ auto 探测，探测不到就自动换成自带实现，行为一致。
 - 非 root 运行时不解析 `user=`、不设置 `minfds/minprocs`，启动时打印一次警告；
   命令行带 `--non-root` 则不打印。
 - 子进程回收：`SIGCHLD` 只向自管道写一个字节唤醒事件循环，随即 `waitpid(-1, WNOHANG)`
-  循环收完所有已退出的子进程，200ms 巡检再做一次兜底；Linux 上还会设置
-  `PR_SET_CHILD_SUBREAPER`，服务被杀后遗留的孙进程由 svcman 收养，退出时同样回收，
-  任何原因出现的子进程都不会留下僵尸。
+  循环收完所有已退出的子进程，200ms 巡检再做一次兜底，任何原因退出的直接子进程都不会
+  留下僵尸。Linux 上可在配置里写 `subreaper=true` 让 svcman 同时成为 child subreaper
+  （`PR_SET_CHILD_SUBREAPER`，默认关闭）：服务被杀后遗留的孙进程由 svcman 收养，
+  退出时同样在事件循环里回收。
 - `svcmanctl pid <name>` 的 stdout 只有一行整数，失败时 stdout 为空、信息只走 stderr，
   可直接用于 `$(...)`。
 
@@ -106,6 +107,7 @@ program_dir=/opt/svcman/etc/svcman/services
 enable_dir=/opt/svcman/etc/svcman/enable-services
 minfds=1024
 minprocs=200
+#subreaper=true         ; Linux：收养孤儿孙进程并回收，默认关闭
 ```
 
 `program_dir` 与 `enable_dir` 都接受逗号分隔的多个目录，编译期默认的目录永远排在

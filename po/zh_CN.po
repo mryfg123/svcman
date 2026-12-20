@@ -313,6 +313,9 @@ msgid "bad response: empty\n"
 msgstr ""
 "响应格式错误：内容为空\n"
 
+msgid "bad subreaper '%s' (expect yes/no)"
+msgstr "subreaper '%s' 无效（应为 yes/no）"
+
 msgid "bad sockperm '%s' (expect octal, e.g. 0600)"
 msgstr "sockperm 取值非法 '%s'（需要八进制，例如 0600）"
 

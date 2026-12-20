@@ -294,6 +294,9 @@ msgstr ""
 msgid "bad response: empty\n"
 msgstr ""
 
+msgid "bad subreaper '%s' (expect yes/no)"
+msgstr ""
+
 msgid "bad sockperm '%s' (expect octal, e.g. 0600)"
 msgstr ""
 

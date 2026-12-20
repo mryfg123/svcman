@@ -28,6 +28,7 @@ logfile=$root/var/log/svcman.log
 logdir=$root/var/log
 program_dir=$root/etc/svcman/services
 enable_dir=$root/etc/svcman/enable-services
+subreaper=true
 EOF
 SVC="$root/etc/svcman/services"
 LOG="$root/var/log/svcman.log"
@@ -187,4 +188,79 @@ while kill -0 "$dpid" 2>/dev/null; do
     sleep 0.1
 done
 dpid=
+
+# ---------------- F. subreaper option: off by default, opt-in via config
+# Without subreaper=true the daemon must not adopt orphaned grandchildren
+# (init or another ancestor reaper takes them), while still leaving no zombie.
+root2="$root/off"
+mkdir -p "$root2/etc/svcman/services" "$root2/etc/svcman/enable-services" \
+         "$root2/var/run" "$root2/var/log"
+cat > "$root2/etc/svcman.conf" <<EOF
+[svcman]
+sockfile=unix://$root2/var/run/svcman.sock
+pidfile=$root2/var/run/svcman.pid
+logfile=$root2/var/log/svcman.log
+logdir=$root2/var/log
+program_dir=$root2/etc/svcman/services
+enable_dir=$root2/etc/svcman/enable-services
+EOF
+cat > "$root2/etc/svcman/services/orphan.ini" <<EOF
+[program:orphan]
+command=/bin/sh -c "sleep 1 & echo \$! > $root2/gpid; exit 0"
+startsecs=0
+EOF
+"$SVCMAN" --config "$root2/etc/svcman.conf" --non-root > "$root2/daemon.out" 2>&1 &
+dpid2=$!
+i=0
+while [ ! -S "$root2/var/run/svcman.sock" ]; do
+    i=$((i + 1))
+    [ "$i" -gt 100 ] && { cat "$root2/daemon.out" >&2; fail "svcman (subreaper off) did not start"; }
+    sleep 0.1
+done
+ctl2() { "$CTL" --config "$root2/etc/svcman.conf" "$@"; }
+ctl2 update >/dev/null 2>&1 || true
+ctl2 enable orphan >/dev/null
+ctl2 start orphan >/dev/null || fail "start orphan (subreaper off)"
+i=0
+while [ ! -s "$root2/gpid" ]; do
+    i=$((i + 1))
+    [ "$i" -gt 60 ] && fail "grandchild pid file (subreaper off) not written"
+    sleep 0.05
+done
+gpid2=$(cat "$root2/gpid")
+case $gpid2 in ''|*[!0-9]*) fail "bad grandchild pid (subreaper off): $gpid2" ;; esac
+sleep 0.3
+if kill -0 "$gpid2" 2>/dev/null; then
+    ppid=$(ps -o ppid= -p "$gpid2" 2>/dev/null | tr -dc 0-9)
+    [ "$ppid" != "$dpid2" ] ||
+        fail "subreaper=off but orphan grandchild $gpid2 was adopted by daemon $dpid2"
+fi
+sleep 1.5
+z=$(ps -o stat= --ppid "$dpid2" 2>/dev/null | awk '{print $1}' | grep -c '^Z' || true)
+[ "${z:-0}" = 0 ] || fail "case F: ${z} zombie child(ren) with subreaper off"
+ctl2 shutdown >/dev/null 2>&1 || kill "$dpid2" 2>/dev/null || true
+i=0
+while kill -0 "$dpid2" 2>/dev/null; do
+    i=$((i + 1))
+    [ "$i" -gt 50 ] && { kill "$dpid2" 2>/dev/null || true; break; }
+    sleep 0.1
+done
+dpid2=
+
+# invalid value must be rejected at startup with a translated error
+sed 's/^subreaper=true$/subreaper=maybe/' "$root/etc/svcman.conf" > "$root/bad.conf"
+rc=0
+out=$("$SVCMAN" --config "$root/bad.conf" --non-root 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "bad subreaper value should exit 2, got $rc: $out"
+echo "$out" | grep -q "bad subreaper 'maybe'" || fail "bad subreaper value not reported: $out"
+# explicit subreaper=false is accepted like the default
+sed 's/^subreaper=true$/subreaper=false/' "$root/etc/svcman.conf" > "$root/off.conf"
+"$SVCMAN" --config "$root/off.conf" --non-root > "$root/off.out" 2>&1 &
+dpid3=$!
+sleep 0.4
+kill -0 "$dpid3" 2>/dev/null || { cat "$root/off.out" >&2; fail "subreaper=false rejected"; }
+kill "$dpid3" 2>/dev/null || true
+wait "$dpid3" 2>/dev/null || true
+dpid3=
+
 echo "reap: OK"

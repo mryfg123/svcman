@@ -195,6 +195,7 @@ typedef struct cfg {
     char lang[32];                /* "auto" (default), "zh_CN", "en" */
     long minfds;
     long minprocs;
+    int  subreaper;             /* subreaper=true: adopt orphaned descendants */
 
     /* optional D-Bus control interface */
     int  dbus_on;                  /* dbus=true */
